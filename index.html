@@ -1,0 +1,1097 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
+<title>NexusCalendar</title>
+<link rel="manifest" href="./manifest.json">
+<meta name="theme-color" content="#10131B">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="NexusCalendar">
+<link rel="apple-touch-icon" href="./icon-192.png">
+<script src="https://unpkg.com/react@18/umd/react.production.min.js" crossorigin></script>
+<script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js" crossorigin></script>
+<script src="https://unpkg.com/@babel/standalone@7/babel.min.js"></script>
+</head>
+<body style="margin:0;padding:0;background:#F4F5F7">
+<div id="root"></div>
+<script type="text/babel" data-presets="react">
+const { useState, useEffect, useRef, createContext, useContext } = React;
+
+
+// ─── SECS / CONSTANTS ────────────────────────────────────────────────────────
+var SECS=[{id:"trabajo",label:"Trabajo",dot:"#10B981",soft:"#ECFDF5",icon:"briefcase"},{id:"familia",label:"Familia",dot:"#F59E0B",soft:"#FEF3C7",icon:"home"},{id:"otros",label:"Otros",dot:"#8B5CF6",soft:"#F5F3FF",icon:"layers"}];
+var SUBSECS={familia:[{id:"familia",label:"Familia general",icon:"home"},{id:"hijos",label:"Hijos",icon:"star"},{id:"pareja",label:"Pareja",icon:"heart"}]};
+var ALL_SECS=[{id:"trabajo",label:"Trabajo",dot:"#10B981",soft:"#ECFDF5",icon:"briefcase"},{id:"familia",label:"Familia",dot:"#F59E0B",soft:"#FEF3C7",icon:"home"},{id:"hijos",label:"Hijos",dot:"#F59E0B",soft:"#FEF3C7",icon:"star"},{id:"pareja",label:"Pareja",dot:"#F59E0B",soft:"#FCE7F3",icon:"heart"},{id:"otros",label:"Otros",dot:"#8B5CF6",soft:"#F5F3FF",icon:"layers"}];
+var MONTHS=["Enero","Febrero","Marzo","Abril","Mayo","Junio","Julio","Agosto","Septiembre","Octubre","Noviembre","Diciembre"];
+var WDAYS=["Do","Lu","Ma","Mi","Ju","Vi","Sá"];
+var WD_FULL=["Domingo","Lunes","Martes","Miércoles","Jueves","Viernes","Sábado"];
+var MN_ABR=["Ene","Feb","Mar","Abr","May","Jun","Jul","Ago","Sep","Oct","Nov","Dic"];
+var WEEK_DAYS=[{d:1,l:"Lu"},{d:2,l:"Ma"},{d:3,l:"Mi"},{d:4,l:"Ju"},{d:5,l:"Vi"},{d:6,l:"Sa"},{d:0,l:"Do"}];
+var DEMO_ORG=[
+  {id:"u1",name:"Ana Garcia",role:"Gerente",ini:"AG"},
+  {id:"u2",name:"Carlos Lopez",role:"Vendedor",ini:"CL"},
+  {id:"u3",name:"Maria Paz",role:"Contadora",ini:"MP"},
+];
+var DEMO_FAM=[
+  {id:"f1",name:"Caro",role:"Pareja",ini:"CA"},
+  {id:"f2",name:"Mama",role:"Familia",ini:"MA"},
+];
+var DEMO_SHARED=[
+  {id:"sh1",sharedBy:"Ana Garcia",title:"Reunion de equipo",date:"2026-05-12",time:"10:00",endTime:"11:00",section:"trabajo",address:"Oficina central"},
+  {id:"sh2",sharedBy:"Caro",title:"Cena cumpleanos mama",date:"2026-05-15",time:"21:00",section:"familia",address:""},
+];
+var VISIBILITY=[
+  {id:"private",label:"Solo yo",icon:"lock",color:"#6B7280"},
+  {id:"work",label:"Equipo",icon:"briefcase",color:"#10B981"},
+  {id:"family",label:"Familia",icon:"home",color:"#F59E0B"},
+];
+var PRIORITIES=[{id:"none",label:"Sin etiqueta",color:"transparent"},{id:"normal",label:"Normal",color:"#10B981"},{id:"important",label:"Importante",color:"#F59E0B"},{id:"urgent",label:"Urgente",color:"#DC2626"}];
+
+// ─── UTILS ───────────────────────────────────────────────────────────────────
+function secOf(id){return ALL_SECS.find(function(s){return s.id===id;})||ALL_SECS[0];}
+function todayISO(){return new Date().toISOString().split("T")[0];}
+function mapsUrl(addr){if(!addr||!addr.trim())return "";return "https://www.google.com/maps/search/?api=1&query="+encodeURIComponent(addr.trim());}
+function mapsNavUrl(addr){if(!addr||!addr.trim())return "";return "https://www.google.com/maps/dir/?api=1&destination="+encodeURIComponent(addr.trim());}
+function dlabel(ds){if(!ds)return "";var p=ds.split("-").map(Number);return WD_FULL[new Date(p[0],p[1]-1,p[2]).getDay()]+" "+p[2]+" "+MN_ABR[p[1]-1];}
+function isDarkSystem(){return typeof window!=="undefined"&&window.matchMedia("(prefers-color-scheme: dark)").matches;}
+function playBell(){try{var ctx=new (window.AudioContext||window.webkitAudioContext)();[[880,0],[660,.18],[440,.36]].forEach(function(pair){var o=ctx.createOscillator(),g=ctx.createGain();o.connect(g);g.connect(ctx.destination);o.frequency.value=pair[0];g.gain.setValueAtTime(.18,ctx.currentTime+pair[1]);g.gain.exponentialRampToValueAtTime(.001,ctx.currentTime+pair[1]+.28);o.start(ctx.currentTime+pair[1]);o.stop(ctx.currentTime+pair[1]+.3);});}catch(e){}}
+async function stLoad(key){try{var r=await window.storage.get(key);return r?JSON.parse(r.value):null;}catch(e){return null;}}
+async function stSave(key,val){try{await window.storage.set(key,JSON.stringify(val));}catch(e){}}
+function calcDuration(start,end){if(!start||!end)return null;var s=start.split(":").map(Number),e=end.split(":").map(Number);var mins=(e[0]*60+e[1])-(s[0]*60+s[1]);if(mins<=0)return null;var h=Math.floor(mins/60),m=mins%60;return !h?m+"min":h+"h"+(m?" "+m+"min":"");}
+var _idc=0;
+function newId(){return String(Date.now())+"_"+(++_idc);}
+function generateInstances(data){var rec=data.recurrence;if(!rec||rec.freq==="none")return [Object.assign({},data,{id:newId()})];var groupId="g"+Date.now(),base=new Date(data.date+"T12:00:00"),instances=[];if(rec.freq==="weekly"){var days=rec.days&&rec.days.length?rec.days:[base.getDay()];var end=new Date(base);end.setMonth(end.getMonth()+3);var cur=new Date(base);while(cur<=end){if(days.indexOf(cur.getDay())!==-1)instances.push(Object.assign({},data,{id:newId(),date:cur.toISOString().split("T")[0],groupId:groupId}));cur.setDate(cur.getDate()+1);}}else if(rec.freq==="monthly"){for(var i=0;i<12;i++){var d=new Date(base.getFullYear(),base.getMonth()+i,base.getDate());instances.push(Object.assign({},data,{id:newId(),date:d.toISOString().split("T")[0],groupId:groupId}));}}else if(rec.freq==="annual"){for(var i=0;i<5;i++){var d=new Date(base.getFullYear()+i,base.getMonth(),base.getDate());instances.push(Object.assign({},data,{id:newId(),date:d.toISOString().split("T")[0],groupId:groupId}));}}return instances.length?instances:[Object.assign({},data,{id:newId()})];}
+function recurrencePreview(freq,days,baseDate){if(freq==="none"||!freq)return null;var base=new Date(baseDate+"T12:00:00"),endD=new Date(base),count=0;if(freq==="weekly"){endD.setMonth(endD.getMonth()+3);count=(days&&days.length?days.length:1)*13;}else if(freq==="monthly"){endD.setMonth(endD.getMonth()+12);count=12;}else if(freq==="annual"){endD.setFullYear(endD.getFullYear()+5);count=5;}return "Generará "+count+" evento"+(count!==1?"s":"")+" hasta "+endD.getDate()+" "+MN_ABR[endD.getMonth()]+" "+endD.getFullYear();}
+
+// ─── GEOLOCALIZACIÓN ─────────────────────────────────────────────────────────
+async function geocodeAddress(addr){
+  try{
+    var q=encodeURIComponent(addr+", Argentina");
+    var r=await fetch("https://nominatim.openstreetmap.org/search?q="+q+"&format=json&limit=1",{headers:{"User-Agent":"PepperCalendar/1.0"}});
+    var data=await r.json();
+    if(data&&data[0])return {lat:parseFloat(data[0].lat),lng:parseFloat(data[0].lon)};
+  }catch(e){}
+  return null;
+}
+function haversineKm(lat1,lng1,lat2,lng2){
+  var R=6371,dLat=(lat2-lat1)*Math.PI/180,dLng=(lng2-lng1)*Math.PI/180;
+  var a=Math.sin(dLat/2)*Math.sin(dLat/2)+Math.cos(lat1*Math.PI/180)*Math.cos(lat2*Math.PI/180)*Math.sin(dLng/2)*Math.sin(dLng/2);
+  return R*2*Math.atan2(Math.sqrt(a),Math.sqrt(1-a));
+}
+function estimateTravelMins(km){return Math.max(5,Math.round(km*1.4/25*60)+5);}
+function fmtTime(ms){var d=new Date(ms);return String(d.getHours()).padStart(2,"0")+":"+String(d.getMinutes()).padStart(2,"0");}
+
+// ─── CLAUDE VOICE PARSER ─────────────────────────────────────────────────────
+async function parseVoiceWithClaude(transcript){
+  var today=todayISO(),now=new Date();
+  var prompt="Hoy es "+today+" ("+WD_FULL[now.getDay()]+"). Analizá este mensaje en español argentino y extraé los datos de un evento. Devolvé SOLO JSON válido sin texto extra ni backticks.\n\nCampos:\n- title: string\n- section: \"trabajo\"|\"familia\"|\"hijos\"|\"pareja\"\n- date: YYYY-MM-DD\n- time: HH:MM (24hs, default \"09:00\")\n- endTime: HH:MM o \"\"\n- isVirtual: boolean\n- address: string o \"\"\n- virtualLink: string o \"\"\n- notes: string\n- reminder: number (mins antes del inicio, default 30)\n- endReminder: number (mins antes del fin, 0 si no aplica)\n- priority: \"none\"|\"normal\"|\"important\"|\"urgent\"\n- recurrence: { freq: \"none\"|\"weekly\"|\"monthly\"|\"annual\", days: [] }\n- refUrl: string o \"\"\n- checklist: [] (array de strings con cosas a llevar o hacer, extraé del mensaje)\n\nMensaje: \""+transcript+"\"";
+  var res=await fetch("https://api.anthropic.com/v1/messages",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({model:"claude-sonnet-4-20250514",max_tokens:700,messages:[{role:"user",content:prompt}]})});
+  var data=await res.json();
+  var text=data.content&&data.content[0]?data.content[0].text:"";
+  return JSON.parse(text.replace(/```json|```/g,"").trim());
+}
+
+// ─── NEXUS TOKENS ────────────────────────────────────────────────────────────
+var NX={green:"#10B981",greenDark:"#059669",greenSoft:"#ECFDF5",blue:"#2563EB",blueSoft:"#EFF6FF",amber:"#F59E0B",amberSoft:"#FEF3C7",red:"#DC2626",redSoft:"#FEF2F2"};
+var LIGHT={bg:"#F4F5F7",card:"#FFFFFF",cardSoft:"#F1F2F4",line:"#E5E7EB",lineSoft:"#F1F2F4",ink:"#0F172A",ink2:"#374151",soft:"#6B7280",softer:"#9CA3AF",pillBg:"#0F172A",pillFg:"#FFFFFF",pillIdle:"#FFFFFF",pillIdleFg:"#374151",navBg:"#FFFFFF",divider:"#E5E7EB",isDark:false};
+var DARK={bg:"#0A0F1B",card:"#141B2D",cardSoft:"#1B2438",line:"#222B41",lineSoft:"#1A2236",ink:"#F5F7FB",ink2:"#D5DBE9",soft:"#8B95AC",softer:"#6B7488",pillBg:"#F5F7FB",pillFg:"#0A0F1B",pillIdle:"#141B2D",pillIdleFg:"#D5DBE9",navBg:"#0E1424",divider:"#1F2A40",isDark:true};
+var ThemeCtx=createContext(LIGHT);
+function useTheme(){return useContext(ThemeCtx);}
+
+// ─── ICON ────────────────────────────────────────────────────────────────────
+function Icon(props){
+  var name=props.name,size=props.size||16,color=props.color||"currentColor",sw=props.strokeWidth||1.6;
+  var p={width:size,height:size,viewBox:"0 0 24 24",fill:"none",stroke:color,strokeWidth:sw,strokeLinecap:"round",strokeLinejoin:"round"};
+  if(name==="briefcase")return <svg {...p}><rect x="3" y="7" width="18" height="13" rx="2"/><path d="M9 7V5a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v2"/></svg>;
+  if(name==="home")return <svg {...p}><path d="M3 11l9-7 9 7v9a2 2 0 0 1-2 2h-4v-6h-6v6H5a2 2 0 0 1-2-2z"/></svg>;
+  if(name==="star")return <svg {...p}><path d="M12 3l2.6 5.6 6 .8-4.4 4.2 1.1 6L12 16.8 6.7 19.6l1.1-6L3.4 9.4l6-.8z"/></svg>;
+  if(name==="heart")return <svg {...p}><path d="M20.8 6.6a5.5 5.5 0 0 0-9-1.7 5.5 5.5 0 0 0-9 1.7C1.5 11 7 16 12 20.5 17 16 22.5 11 20.8 6.6z"/></svg>;
+  if(name==="mic")return <svg {...p}><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0"/><line x1="12" y1="18" x2="12" y2="22"/><line x1="9" y1="22" x2="15" y2="22"/></svg>;
+  if(name==="plus")return <svg {...p}><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>;
+  if(name==="edit")return <svg {...p}><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>;
+  if(name==="calendar")return <svg {...p}><rect x="3" y="5" width="18" height="16" rx="2"/><line x1="3" y1="10" x2="21" y2="10"/><line x1="8" y1="3" x2="8" y2="7"/><line x1="16" y1="3" x2="16" y2="7"/></svg>;
+  if(name==="list")return <svg {...p}><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><circle cx="4" cy="6" r="1" fill={color}/><circle cx="4" cy="12" r="1" fill={color}/><circle cx="4" cy="18" r="1" fill={color}/></svg>;
+  if(name==="bell")return <svg {...p}><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a2 2 0 0 0 3.4 0"/></svg>;
+  if(name==="pin")return <svg {...p}><path d="M12 22s7-7 7-12a7 7 0 1 0-14 0c0 5 7 12 7 12z"/><circle cx="12" cy="10" r="2.5"/></svg>;
+  if(name==="video")return <svg {...p}><rect x="3" y="6" width="13" height="12" rx="2"/><path d="M16 10l5-3v10l-5-3z"/></svg>;
+  if(name==="clock")return <svg {...p}><circle cx="12" cy="12" r="9"/><polyline points="12,7 12,12 15.5,14"/></svg>;
+  if(name==="trash")return <svg {...p}><polyline points="3,6 5,6 21,6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M10 11v6"/><path d="M14 11v6"/></svg>;
+  if(name==="x")return <svg {...p}><line x1="6" y1="6" x2="18" y2="18"/><line x1="18" y1="6" x2="6" y2="18"/></svg>;
+  if(name==="chevL")return <svg {...p}><polyline points="15,18 9,12 15,6"/></svg>;
+  if(name==="chevR")return <svg {...p}><polyline points="9,18 15,12 9,6"/></svg>;
+  if(name==="chevD")return <svg {...p}><polyline points="6,9 12,15 18,9"/></svg>;
+  if(name==="sun")return <svg {...p}><circle cx="12" cy="12" r="4"/><line x1="12" y1="2" x2="12" y2="4"/><line x1="12" y1="20" x2="12" y2="22"/><line x1="4.9" y1="4.9" x2="6.3" y2="6.3"/><line x1="17.7" y1="17.7" x2="19.1" y2="19.1"/><line x1="2" y1="12" x2="4" y2="12"/><line x1="20" y1="12" x2="22" y2="12"/><line x1="4.9" y1="19.1" x2="6.3" y2="17.7"/><line x1="17.7" y1="6.3" x2="19.1" y2="4.9"/></svg>;
+  if(name==="moon")return <svg {...p}><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>;
+  if(name==="settings")return <svg {...p}><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>;
+  if(name==="check")return <svg {...p}><polyline points="5,12 10,17 19,8"/></svg>;
+  if(name==="repeat")return <svg {...p}><polyline points="17,1 21,5 17,9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="7,23 3,19 7,15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg>;
+  if(name==="link")return <svg {...p}><path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/></svg>;
+  if(name==="flag")return <svg {...p}><path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"/><line x1="4" y1="22" x2="4" y2="15"/></svg>;
+  if(name==="search")return <svg {...p}><circle cx="11" cy="11" r="7"/><line x1="20" y1="20" x2="16.6" y2="16.6"/></svg>;
+  if(name==="user")return <svg {...p}><circle cx="12" cy="8" r="4"/><path d="M4 20c0-4 3.6-7 8-7s8 3 8 7"/></svg>;
+  if(name==="nav")return <svg {...p}><polygon points="3,11 22,2 13,21 11,13"/></svg>;
+  if(name==="copy")return <svg {...p}><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>;
+  if(name==="layers")return <svg {...p}><polygon points="12,2 2,7 12,12 22,7"/><polyline points="2,17 12,22 22,17"/><polyline points="2,12 12,17 22,12"/></svg>;
+  if(name==="users")return <svg {...p}><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.9"/><path d="M16 3.1a4 4 0 0 1 0 7.8"/></svg>;
+  if(name==="lock")return <svg {...p}><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>;
+  if(name==="share")return <svg {...p}><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.6" y1="13.5" x2="15.4" y2="17.5"/><line x1="15.4" y1="6.5" x2="8.6" y2="10.5"/></svg>;
+  return null;
+}
+
+
+// ─── AUTH SCREENS ─────────────────────────────────────────────────────────────
+function SplashScreen(p){
+  var onLogin=p.onLogin, onRegister=p.onRegister;
+  var rowStyle={width:"100%",maxWidth:360};
+  var inp={height:48,background:"#1A1918",border:"1px solid #2D2C2B",borderRadius:10,padding:"0 14px",fontSize:14,color:"#F0F0ED",outline:"none",fontFamily:"'Inter',system-ui,sans-serif",width:"100%"};
+  return(
+    <div style={{minHeight:"100vh",background:"#0F0F0E",display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center",padding:"0 32px",fontFamily:"'Inter',system-ui,sans-serif"}}>
+      <div style={{textAlign:"center",marginBottom:44}}>
+        <img src="./icon-192.png" style={{width:80,height:80,borderRadius:20,marginBottom:18,display:"block",margin:"0 auto 18px"}} alt="logo"/>
+        <div style={{fontSize:26,fontWeight:700,letterSpacing:"-.03em",color:"#F0F0ED",marginBottom:6}}>NexusCalendar</div>
+        <div style={{fontSize:14,color:"#676764"}}>Tu agenda personal inteligente</div>
+      </div>
+      <div style={Object.assign({},rowStyle,{display:"flex",flexDirection:"column",gap:10,marginBottom:20})}>
+        <button onClick={onLogin} style={{height:50,borderRadius:12,background:"#10B981",border:"none",color:"#fff",fontSize:15,fontWeight:600,cursor:"pointer",fontFamily:"inherit"}}>Iniciar sesión</button>
+        <button onClick={onRegister} style={{height:46,borderRadius:12,background:"none",border:"1px solid #2D2C2B",color:"#969692",fontSize:14,fontWeight:500,cursor:"pointer",fontFamily:"inherit"}}>Crear cuenta gratis</button>
+      </div>
+      <div style={Object.assign({},rowStyle,{display:"flex",alignItems:"center",gap:12,marginBottom:16})}>
+        <div style={{flex:1,height:1,background:"#242322"}}/>
+        <span style={{fontSize:11,color:"#676764"}}>o continuá con</span>
+        <div style={{flex:1,height:1,background:"#242322"}}/>
+      </div>
+      <div style={Object.assign({},rowStyle,{display:"flex",flexDirection:"column",gap:8})}>
+        <button style={{height:44,borderRadius:12,background:"#1A1918",border:"1px solid #2D2C2B",color:"#F0F0ED",fontSize:13,fontWeight:500,cursor:"pointer",fontFamily:"inherit",display:"flex",alignItems:"center",justifyContent:"center",gap:10}}>
+          <span style={{width:18,height:18,borderRadius:"50%",background:"#fff",display:"inline-flex",alignItems:"center",justifyContent:"center",fontSize:10,fontWeight:700,color:"#444",flexShrink:0}}>G</span>
+          Continuar con Google
+        </button>
+        <button style={{height:44,borderRadius:12,background:"#1A1918",border:"1px solid #2D2C2B",color:"#F0F0ED",fontSize:13,fontWeight:500,cursor:"pointer",fontFamily:"inherit",display:"flex",alignItems:"center",justifyContent:"center",gap:10}}>
+          <Icon name="star" size={15} color="#F0F0ED"/>
+          Continuar con Apple
+        </button>
+      </div>
+      <div style={{marginTop:28,fontSize:11,color:"#444441",textAlign:"center",lineHeight:1.7}}>
+        Al continuar aceptás los <span style={{color:"#10B981",cursor:"pointer"}}>términos de uso</span> y la <span style={{color:"#10B981",cursor:"pointer"}}>política de privacidad</span>
+      </div>
+    </div>
+  );
+}
+
+function LoginScreen(p){
+  var onBack=p.onBack, onSuccess=p.onSuccess, onRegister=p.onRegister;
+  var [email,setEmail]=useState("");
+  var [pass,setPass]=useState("");
+  var [err,setErr]=useState("");
+  var [loading,setLoading]=useState(false);
+  var inp={height:48,background:"#1A1918",border:"1px solid #2D2C2B",borderRadius:10,padding:"0 14px",fontSize:14,color:"#F0F0ED",outline:"none",fontFamily:"'Inter',system-ui,sans-serif",width:"100%"};
+  var lbl={fontSize:10,fontWeight:600,letterSpacing:".06em",color:"#676764",marginBottom:6,display:"block"};
+  function submit(){
+    if(!email.trim()||!pass.trim()){setErr("Completá todos los campos.");return;}
+    if(email.indexOf("@")===-1){setErr("El email no es válido.");return;}
+    setLoading(true);setErr("");
+    setTimeout(function(){
+      var user={email:email,name:email.split("@")[0]};
+      localStorage.setItem("pc-auth",JSON.stringify(user));
+      setLoading(false);onSuccess(user);
+    },900);
+  }
+  return(
+    <div style={{minHeight:"100vh",background:"#0F0F0E",fontFamily:"'Inter',system-ui,sans-serif",padding:"0 24px 40px",display:"flex",flexDirection:"column"}}>
+      <div style={{height:56,display:"flex",alignItems:"center"}}>
+        <button onClick={onBack} style={{display:"flex",alignItems:"center",gap:6,color:"#969692",fontSize:13,background:"none",border:"none",cursor:"pointer",fontFamily:"inherit"}}>
+          <Icon name="chevL" size={14} color="#969692"/>Volver
+        </button>
+      </div>
+      <div style={{marginBottom:28}}>
+        <div style={{fontSize:10,fontWeight:600,letterSpacing:".08em",color:"#10B981",marginBottom:4}}>BIENVENIDO</div>
+        <div style={{fontSize:24,fontWeight:700,letterSpacing:"-.03em",color:"#F0F0ED",marginBottom:6}}>Iniciá sesión</div>
+        <div style={{fontSize:13,color:"#676764"}}>Ingresá con tu cuenta para ver tu agenda.</div>
+      </div>
+      <div style={{marginBottom:14}}>
+        <label style={lbl}>EMAIL</label>
+        <input value={email} onChange={function(e){setEmail(e.target.value);}} placeholder="tu@email.com" type="email" style={inp}/>
+      </div>
+      <div style={{marginBottom:8}}>
+        <label style={lbl}>CONTRASEÑA</label>
+        <input value={pass} onChange={function(e){setPass(e.target.value);}} onKeyDown={function(e){if(e.key==="Enter")submit();}} placeholder="••••••••" type="password" style={inp}/>
+      </div>
+      <div style={{textAlign:"right",marginBottom:20}}>
+        <span style={{fontSize:11,color:"#10B981",cursor:"pointer"}}>¿Olvidaste tu contraseña?</span>
+      </div>
+      {err&&<div style={{background:"rgba(220,38,38,.12)",border:"1px solid rgba(220,38,38,.3)",borderRadius:8,padding:"10px 12px",fontSize:12,color:"#DC2626",marginBottom:14}}>{err}</div>}
+      <button onClick={submit} disabled={loading} style={{height:50,borderRadius:12,background:"#10B981",border:"none",color:"#fff",fontSize:15,fontWeight:600,cursor:"pointer",fontFamily:"inherit",opacity:loading?0.7:1}}>
+        {loading?"Ingresando…":"Iniciar sesión"}
+      </button>
+      <div style={{display:"flex",alignItems:"center",gap:12,margin:"18px 0"}}>
+        <div style={{flex:1,height:1,background:"#242322"}}/><span style={{fontSize:11,color:"#676764"}}>o</span><div style={{flex:1,height:1,background:"#242322"}}/>
+      </div>
+      <button style={{height:44,borderRadius:12,background:"#1A1918",border:"1px solid #2D2C2B",color:"#F0F0ED",fontSize:13,fontWeight:500,cursor:"pointer",fontFamily:"inherit",display:"flex",alignItems:"center",justifyContent:"center",gap:10}}>
+        <span style={{width:18,height:18,borderRadius:"50%",background:"#fff",display:"inline-flex",alignItems:"center",justifyContent:"center",fontSize:10,fontWeight:700,color:"#444",flexShrink:0}}>G</span>
+        Continuar con Google
+      </button>
+      <div style={{marginTop:"auto",textAlign:"center",fontSize:13,color:"#676764",paddingTop:24}}>
+        ¿No tenés cuenta? <span onClick={onRegister} style={{color:"#10B981",fontWeight:500,cursor:"pointer"}}>Registrate</span>
+      </div>
+    </div>
+  );
+}
+
+function RegisterScreen(p){
+  var onBack=p.onBack, onSuccess=p.onSuccess, onLogin=p.onLogin;
+  var [name,setName]=useState("");
+  var [email,setEmail]=useState("");
+  var [pass,setPass]=useState("");
+  var [err,setErr]=useState("");
+  var [loading,setLoading]=useState(false);
+  var strength=pass.length===0?0:pass.length<6?1:pass.length<10?2:3;
+  var strengthColor=["#242322","#DC2626","#F59E0B","#10B981"][strength];
+  var strengthLabel=["","Débil","Regular","Fuerte"][strength];
+  var inp={height:48,background:"#1A1918",border:"1px solid #2D2C2B",borderRadius:10,padding:"0 14px",fontSize:14,color:"#F0F0ED",outline:"none",fontFamily:"'Inter',system-ui,sans-serif",width:"100%"};
+  var lbl={fontSize:10,fontWeight:600,letterSpacing:".06em",color:"#676764",marginBottom:6,display:"block"};
+  function submit(){
+    if(!name.trim()||!email.trim()||!pass.trim()){setErr("Completá todos los campos.");return;}
+    if(email.indexOf("@")===-1){setErr("El email no es válido.");return;}
+    if(pass.length<6){setErr("La contraseña debe tener al menos 6 caracteres.");return;}
+    setLoading(true);setErr("");
+    setTimeout(function(){
+      var user={email:email,name:name.trim()};
+      localStorage.setItem("pc-auth",JSON.stringify(user));
+      setLoading(false);onSuccess(user);
+    },900);
+  }
+  return(
+    <div style={{minHeight:"100vh",background:"#0F0F0E",fontFamily:"'Inter',system-ui,sans-serif",padding:"0 24px 40px",display:"flex",flexDirection:"column"}}>
+      <div style={{height:56,display:"flex",alignItems:"center"}}>
+        <button onClick={onBack} style={{display:"flex",alignItems:"center",gap:6,color:"#969692",fontSize:13,background:"none",border:"none",cursor:"pointer",fontFamily:"inherit"}}>
+          <Icon name="chevL" size={14} color="#969692"/>Volver
+        </button>
+      </div>
+      <div style={{marginBottom:28}}>
+        <div style={{fontSize:10,fontWeight:600,letterSpacing:".08em",color:"#10B981",marginBottom:4}}>NUEVA CUENTA</div>
+        <div style={{fontSize:24,fontWeight:700,letterSpacing:"-.03em",color:"#F0F0ED",marginBottom:6}}>Crear cuenta</div>
+        <div style={{fontSize:13,color:"#676764"}}>Gratis para siempre. Sin tarjeta de crédito.</div>
+      </div>
+      <div style={{marginBottom:14}}>
+        <label style={lbl}>TU NOMBRE</label>
+        <input value={name} onChange={function(e){setName(e.target.value);}} placeholder="Matías" type="text" style={inp}/>
+      </div>
+      <div style={{marginBottom:14}}>
+        <label style={lbl}>EMAIL</label>
+        <input value={email} onChange={function(e){setEmail(e.target.value);}} placeholder="tu@email.com" type="email" style={inp}/>
+      </div>
+      <div style={{marginBottom:20}}>
+        <label style={lbl}>CONTRASEÑA</label>
+        <input value={pass} onChange={function(e){setPass(e.target.value);}} placeholder="Mínimo 6 caracteres" type="password" style={inp}/>
+        {pass.length>0&&<div style={{marginTop:8}}>
+          <div style={{display:"flex",gap:4,marginBottom:4}}>
+            <div style={{flex:1,height:3,borderRadius:2,background:strength>=1?strengthColor:"#242322"}}/>
+            <div style={{flex:1,height:3,borderRadius:2,background:strength>=2?strengthColor:"#242322"}}/>
+            <div style={{flex:1,height:3,borderRadius:2,background:strength>=3?strengthColor:"#242322"}}/>
+          </div>
+          <div style={{fontSize:10,color:strengthColor}}>{strengthLabel}</div>
+        </div>}
+      </div>
+      {err&&<div style={{background:"rgba(220,38,38,.12)",border:"1px solid rgba(220,38,38,.3)",borderRadius:8,padding:"10px 12px",fontSize:12,color:"#DC2626",marginBottom:14}}>{err}</div>}
+      <button onClick={submit} disabled={loading} style={{height:50,borderRadius:12,background:"#10B981",border:"none",color:"#fff",fontSize:15,fontWeight:600,cursor:"pointer",fontFamily:"inherit",opacity:loading?0.7:1}}>
+        {loading?"Creando cuenta…":"Crear cuenta"}
+      </button>
+      <div style={{fontSize:11,color:"#444441",textAlign:"center",marginTop:14,lineHeight:1.7}}>
+        Al crear una cuenta aceptás los <span style={{color:"#10B981"}}>términos de uso</span> y la <span style={{color:"#10B981"}}>política de privacidad</span>
+      </div>
+      <div style={{marginTop:"auto",textAlign:"center",fontSize:13,color:"#676764",paddingTop:24}}>
+        ¿Ya tenés cuenta? <span onClick={onLogin} style={{color:"#10B981",fontWeight:500,cursor:"pointer"}}>Iniciá sesión</span>
+      </div>
+    </div>
+  );
+}
+
+// ─── ROOT ─────────────────────────────────────────────────────────────────────
+function PepperCalendar(props){
+  var onLogout=props.onLogout||function(){};
+  var [dark,setDark]         =useState(isDarkSystem());
+  var [events,setEvents]     =useState([]);
+  var [ready,setReady]       =useState(false);
+  var [section,setSection]   =useState("all");
+  var [view,setView]         =useState("list");
+  var [showForm,setShowForm] =useState(false);
+  var [showVoice,setShowVoice]=useState(false);
+  var [editEv,setEditEv]     =useState(null);
+  var [prefill,setPrefill]   =useState(null);
+  var [month,setMonth]       =useState(new Date());
+  var [selDay,setSelDay]     =useState(null);
+  var [alerts,setAlerts]     =useState([]);
+  var [notifOk,setNotifOk]   =useState(typeof Notification!=="undefined"&&Notification.permission==="granted");
+  var [tab,setTab]           =useState("agenda");
+  var [settings,setSettings] =useState({name:"",defaultReminder:30,defaultSection:"trabajo"});
+  var [search,setSearch]     =useState("");
+  var [contacts,setContacts] =useState([]);
+  var [templates,setTemplates]=useState([]);
+  var [showTpl,setShowTpl]   =useState(false);
+  var [viewAs,setViewAs]     =useState(false);
+  var [sharedWithMe,setSIM]  =useState(DEMO_SHARED);
+  var [org,setOrg]           =useState({name:""});
+  var [famGroup,setFamGroup] =useState({name:""});
+  var [showShare,setShowShare]=useState(null);
+  var [calOpen,setCalOpen]=useState(true);
+  var fired=useRef(new Set());
+  var locationRef=useRef(null);
+
+  // ── EFFECTS ──────────────────────────────────────────────────────────────
+  useEffect(function(){var l=document.createElement("link");l.rel="stylesheet";l.href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap";document.head.appendChild(l);},[]);
+
+  useEffect(function(){
+    Promise.all([stLoad("pc-events"),stLoad("pc-theme"),stLoad("pc-settings"),stLoad("pc-contacts"),stLoad("pc-templates"),stLoad("pc-sim")]).then(function(res){
+      if(res[0])setEvents(res[0]);
+      if(res[1]!==null)setDark(res[1]==="dark");
+      if(res[2])setSettings(function(p){return Object.assign({},p,res[2]);});
+      if(res[3])setContacts(res[3]);
+      if(res[4])setTemplates(res[4]);
+      if(res[5])setSIM(res[5]);
+      setReady(true);
+    });
+  },[]);
+
+  useEffect(function(){if(ready)stSave("pc-events",events);},[events,ready]);
+  useEffect(function(){if(ready)stSave("pc-settings",settings);},[settings,ready]);
+  useEffect(function(){if(ready)stSave("pc-contacts",contacts);},[contacts,ready]);
+  useEffect(function(){if(ready)stSave("pc-templates",templates);},[templates,ready]);
+  useEffect(function(){if(ready)stSave("pc-sim",sharedWithMe);},[sharedWithMe,ready]);
+
+  // Geolocalización periódica
+  useEffect(function(){
+    function getPos(){if(navigator.geolocation)navigator.geolocation.getCurrentPosition(function(p){locationRef.current={lat:p.coords.latitude,lng:p.coords.longitude};});}
+    getPos();
+    var t=setInterval(getPos,5*60000);
+    return function(){clearInterval(t);};
+  },[]);
+
+  // Reminder checker: inicio + fin + salida
+  useEffect(function(){
+    function check(){
+      var now=Date.now();
+      events.forEach(function(ev){
+        if(!ev.date||!ev.time||ev.completed)return;
+        var evMs=new Date(ev.date+"T"+ev.time).getTime();
+        var trigMs=evMs-(ev.reminder||30)*60000;
+        var key=ev.id+"-r";
+        if(!fired.current.has(key)&&now>=trigMs&&now<evMs){fired.current.add(key);doAlert(ev,"start");}
+        if(ev.endTime&&ev.endReminder){var endMs=new Date(ev.date+"T"+ev.endTime).getTime();var endTrig=endMs-ev.endReminder*60000;var endKey=ev.id+"-end";if(!fired.current.has(endKey)&&now>=endTrig&&now<endMs){fired.current.add(endKey);doAlert(ev,"end");}}
+        // Alerta de salida — solo si tiene coords y tenemos ubicación
+        if(ev.coords&&locationRef.current&&!ev.isVirtual){
+          var km=haversineKm(locationRef.current.lat,locationRef.current.lng,ev.coords.lat,ev.coords.lng);
+          var travelMins=estimateTravelMins(km);
+          var salMs=evMs-travelMins*60000;
+          var salKey=ev.id+"-sal";
+          if(!fired.current.has(salKey)&&now>=salMs-2*60000&&now<salMs+2*60000){fired.current.add(salKey);doAlert(ev,"salida",travelMins);}
+        }
+      });
+    }
+    var t=setInterval(check,30000);check();
+    return function(){clearInterval(t);};
+  },[events]);
+
+  // ── HANDLERS ─────────────────────────────────────────────────────────────
+  function doAlert(ev,type,travelMins){
+    var id=Date.now();
+    var body=type==="end"?"Termina en "+ev.endReminder+" min":type==="salida"?"Tenés ~"+travelMins+" min de viaje":"En "+(ev.reminder||30)+" min"+(ev.address?" · "+ev.address.split(",")[0]:"");
+    setAlerts(function(p){return p.concat([{id:id,ev:ev,type:type,travelMins:travelMins||0}]);});
+    setTimeout(function(){setAlerts(function(p){return p.filter(function(a){return a.id!==id;});});},12000);
+    playBell();
+    if(typeof Notification!=="undefined"&&Notification.permission==="granted")new Notification("PepperCalendar · "+ev.title,{body:body});
+  }
+  function toggleTheme(){var nd=!dark;setDark(nd);stSave("pc-theme",nd?"dark":"light");}
+  async function reqNotif(){if(typeof Notification==="undefined")return;var p=await Notification.requestPermission();setNotifOk(p==="granted");}
+  function updateSetting(k,v){setSettings(function(p){return Object.assign({},p,{[k]:v});});}
+
+  // Upsert con geocoding en background
+  function upsert(data){
+    setEvents(function(p){
+      if(editEv)return p.map(function(e){return e.id===editEv.id?Object.assign({},data,{id:editEv.id,groupId:editEv.groupId}):e;});
+      return p.concat(generateInstances(data));
+    });
+    setShowForm(false);setEditEv(null);setPrefill(null);
+    // Geocodificar en background si tiene dirección
+    if(data.address&&!data.isVirtual&&!data.coords){
+      geocodeAddress(data.address).then(function(coords){
+        if(!coords)return;
+        setEvents(function(p){return p.map(function(e){return e.groupId===data.groupId||(e.title===data.title&&e.date===data.date)?Object.assign({},e,{coords:coords}):e;});});
+      });
+    }
+  }
+  function del(id){setEvents(function(p){return p.filter(function(e){return e.id!==id;});});}
+  function toggleComplete(id){setEvents(function(p){return p.map(function(e){return e.id===id?Object.assign({},e,{completed:!e.completed}):e;});});}
+  function openEdit(ev){setEditEv(ev);setPrefill(null);setShowForm(true);}
+  function onVoiceParsed(parsed){setShowVoice(false);setPrefill(parsed);setEditEv(null);setShowForm(true);}
+  function openNew(){setEditEv(null);setPrefill(null);setShowForm(true);}
+  function openNewForDate(date){setEditEv(null);setPrefill({date:date});setSelDay(null);setShowForm(true);}
+  function openFollowUp(ev){setEditEv(null);setPrefill({section:ev.section,title:"Seguimiento · "+ev.title,address:ev.address,isVirtual:ev.isVirtual,virtualLink:ev.virtualLink});setShowForm(true);}
+  function saveTemplate(ev){var tpl=Object.assign({},ev,{id:newId(),label:ev.title,date:undefined,time:undefined,endTime:undefined,completed:false,groupId:undefined,coords:undefined});setTemplates(function(p){return p.concat([tpl]);});}
+  function delTemplate(id){setTemplates(function(p){return p.filter(function(t){return t.id!==id;});});}
+  function openShare(ev){setShowShare(ev);}
+  function acceptShared(sh){setEvents(function(p){return p.concat([Object.assign({},sh,{id:newId(),sharedBy:undefined,completed:false})]);});setSIM(function(p){return p.filter(function(s){return s.id!==sh.id;});});}
+  function dismissShared(id){setSIM(function(p){return p.filter(function(s){return s.id!==id;});});}
+  function handleNavTap(id){if(id==="voice"){setShowVoice(true);return;}setTab(id);}
+
+  // ── COMPUTED ─────────────────────────────────────────────────────────────
+  var td=todayISO(),now=new Date(),hour=now.getHours();
+  var greeting=(hour<12?"Buen día":hour<19?"Buenas tardes":"Buenas noches")+(settings.name?", "+settings.name:"");
+  var eyebrow=WD_FULL[now.getDay()].toUpperCase()+" "+now.getDate()+" DE "+MONTHS[now.getMonth()].toUpperCase()+" · "+String(hour).padStart(2,"0")+":"+String(now.getMinutes()).padStart(2,"0");
+  var nextEv=events.filter(function(e){return !e.completed&&new Date(e.date+"T"+e.time)>=now;}).sort(function(a,b){return new Date(a.date+"T"+a.time)-new Date(b.date+"T"+b.time);})[0]||null;
+  var todayEvs=events.filter(function(e){return e.date===td;}).sort(function(a,b){return a.time.localeCompare(b.time);});
+  var weekEnd=new Date(now);weekEnd.setDate(weekEnd.getDate()+7);
+  var weekEvs=events.filter(function(e){return e.date>=td&&e.date<=weekEnd.toISOString().split("T")[0];});
+  var filtered=events.filter(function(e){return section==="all"||(section==="familia"?(e.section==="familia"||e.section==="hijos"||e.section==="pareja"):e.section===section);}).filter(function(e){if(!search.trim())return true;var q=search.toLowerCase();return (e.title||"").toLowerCase().indexOf(q)!==-1||(e.notes||"").toLowerCase().indexOf(q)!==-1;}).sort(function(a,b){return new Date(a.date+"T"+a.time)-new Date(b.date+"T"+b.time);});
+  var y=month.getFullYear(),m=month.getMonth();
+  var selDs=selDay?(y+"-"+String(m+1).padStart(2,"0")+"-"+String(selDay).padStart(2,"0")):null;
+  var isCalView=tab==="calendar";
+  var theme=dark?DARK:LIGHT;
+  var heroLabel=nextEv&&nextEv.date!==td?"PRÓXIMO EVENTO · "+dlabel(nextEv.date).toUpperCase():null;
+
+  // Calcular tiempo de viaje al próximo evento (para hero)
+  var travelInfo=null;
+  if(nextEv&&nextEv.coords&&locationRef.current&&!nextEv.isVirtual){
+    var km=haversineKm(locationRef.current.lat,locationRef.current.lng,nextEv.coords.lat,nextEv.coords.lng);
+    var mins=estimateTravelMins(km);
+    var evMs=new Date(nextEv.date+"T"+nextEv.time).getTime();
+    travelInfo={mins:mins,departureTime:fmtTime(evMs-mins*60000),km:Math.round(km*10)/10};
+  }
+
+  return (
+    <ThemeCtx.Provider value={theme}>
+      <div style={{background:theme.bg,minHeight:"100vh",fontFamily:"'Inter',system-ui,sans-serif",overflowX:"hidden",color:theme.ink}}>
+        <style>{"@keyframes slideR{from{transform:translateX(110%);opacity:0}to{transform:translateX(0);opacity:1}}@keyframes upIn{from{transform:translateY(16px);opacity:0}to{transform:translateY(0);opacity:1}}@keyframes dotPulse{0%,80%,100%{opacity:.3}40%{opacity:1}}*{box-sizing:border-box}button{cursor:pointer}input,textarea,select{font-family:'Inter',system-ui,sans-serif}::-webkit-scrollbar{width:3px}::-webkit-scrollbar-thumb{background:"+theme.line+";border-radius:2px}.nx-wrap{min-height:100vh}.nx-sidebar{display:none}.nx-main{padding-top:45px;padding-bottom:74px}@media(min-width:768px){.nx-wrap{display:flex}.nx-sidebar{display:flex!important;flex-direction:column;width:240px;flex-shrink:0;position:sticky;top:0;height:100vh;overflow-y:auto;border-right:1px solid "+theme.line+";background:"+theme.card+"}.nx-main{flex:1;min-width:0;height:100vh;overflow-y:auto;padding-top:0!important;padding-bottom:0!important}.nx-bnav{display:none!important}.nx-mob-cal{display:none!important}.nx-mob-fps{display:none!important}}"}</style>
+
+        {/* ── Alerts ── */}
+        <div style={{position:"fixed",top:14,right:14,zIndex:9000,display:"flex",flexDirection:"column",gap:8,maxWidth:310}}>
+          {alerts.map(function(a){
+            var isSalida=a.type==="salida";
+            var isEnd=a.type==="end";
+            var borderColor=isSalida?NX.blue:isEnd?NX.amber:NX.green;
+            var label=isSalida?"HORA DE SALIR":isEnd?"FINALIZANDO":"RECORDATORIO";
+            var body=isSalida?"Tenés ~"+a.travelMins+" min de viaje para llegar a tiempo":isEnd?"Termina en "+a.ev.endReminder+" min":"En "+(a.ev.reminder||30)+" min"+(a.ev.address?" · "+a.ev.address.split(",")[0]:"");
+            var hasChecklist=a.type==="start"&&a.ev.checklist&&a.ev.checklist.length>0;
+            return (
+              <div key={a.id} style={{background:theme.card,border:"1px solid "+theme.line,borderLeft:"3px solid "+borderColor,borderRadius:10,padding:"11px 32px 11px 13px",animation:"slideR .25s ease",position:"relative",boxShadow:"0 4px 20px rgba(0,0,0,0.15)"}}>
+                <div style={{fontSize:9,fontWeight:600,letterSpacing:"0.1em",color:borderColor,marginBottom:4}}>{label}</div>
+                <div style={{fontSize:13,fontWeight:600,color:theme.ink}}>{a.ev.title}</div>
+                <div style={{fontSize:11,color:theme.soft,marginTop:2}}>{body}</div>
+                {hasChecklist&&<div style={{marginTop:6,paddingTop:6,borderTop:"1px solid "+theme.lineSoft}}><div style={{fontSize:9,fontWeight:600,letterSpacing:"0.08em",color:theme.soft,marginBottom:3}}>RECORDÁ LLEVAR</div><div style={{fontSize:11,color:theme.ink2,lineHeight:1.6}}>{a.ev.checklist.join(" · ")}</div></div>}
+                {isSalida&&a.ev.address&&<a href={mapsNavUrl(a.ev.address)} target="_blank" rel="noreferrer" style={{display:"inline-flex",alignItems:"center",gap:4,marginTop:6,fontSize:10,fontWeight:600,color:NX.blue,textDecoration:"none"}}><Icon name="nav" size={10} color={NX.blue}/>Abrir Maps</a>}
+                <button onClick={function(){setAlerts(function(p){return p.filter(function(x){return x.id!==a.id;});});}} style={{position:"absolute",top:8,right:9,background:"none",border:"none",color:theme.soft,padding:0}}><Icon name="x" size={14} color={theme.soft}/></button>
+              </div>
+            );
+          })}
+        </div>
+
+        <div className="nx-wrap">
+        {/* Desktop Sidebar */}
+        <div className="nx-sidebar">
+          <PepperSidebar month={month} setMonth={setMonth} selDay={selDay} setSelDay={setSelDay}
+            events={events} section={section} setSection={setSection}
+            onNew={openNew} onVoice={function(){setShowVoice(true);}}
+            tab={tab} setTab={setTab} toggleTheme={toggleTheme} dark={dark}
+            sharedBadge={sharedWithMe.length}/>
+        </div>
+        {/* Main content */}
+        <div className="nx-main">
+        <div style={{paddingTop:45,paddingBottom:74}}>
+          {/* Greeting */}
+          <div style={{padding:"14px 18px 10px",display:"flex",justifyContent:"space-between",alignItems:"flex-start"}}>
+            <div>
+              <div style={{fontSize:10,fontWeight:600,letterSpacing:"0.12em",color:NX.green,marginBottom:5}}>{tab==="settings"?"AJUSTES":tab==="notif"?"AVISOS":eyebrow}</div>
+              <h1 style={{fontSize:24,fontWeight:700,letterSpacing:"-0.02em",margin:"0 0 3px",color:theme.ink}}>{tab==="settings"?"Ajustes":tab==="notif"?"Avisos":greeting}</h1>
+              {(tab==="agenda"||tab==="calendar")&&<div style={{fontSize:12,color:theme.soft}}>{todayEvs.length>0?todayEvs.length+" evento"+(todayEvs.length>1?"s":"")+" hoy":"Sin eventos hoy"}{weekEvs.length>0?" · "+weekEvs.length+" esta semana":""}</div>}
+            </div>
+            <div style={{display:"flex",gap:7,marginTop:4}}>
+              <button onClick={function(){setViewAs(function(v){return !v;});}} style={{width:32,height:32,borderRadius:8,background:viewAs?NX.blue+"22":theme.card,border:"1px solid "+(viewAs?NX.blue:theme.line),display:"flex",alignItems:"center",justifyContent:"center"}}><Icon name="users" size={15} color={viewAs?NX.blue:theme.soft}/></button>
+              <button onClick={toggleTheme} style={{width:32,height:32,borderRadius:8,background:theme.card,border:"1px solid "+theme.line,display:"flex",alignItems:"center",justifyContent:"center"}}><Icon name={dark?"sun":"moon"} size={15} color={theme.soft}/></button>
+            </div>
+          </div>
+
+          {tab==="agenda"&&<div>
+            <HeroCard nextEv={nextEv} heroLabel={heroLabel} travelInfo={travelInfo} onVoice={function(){setShowVoice(true);}} onNew={openNew}/>
+            <StatsRow events={events} td={td} weekEvs={weekEvs}/>
+
+            {/* Mini-cal siempre visible, colapsable - mobile only */}
+            <div className="nx-mob-cal" style={{margin:"0 18px 14px",background:theme.cardSoft,border:"1px solid "+theme.line,borderRadius:12,overflow:"hidden"}}>
+              <button onClick={function(){setCalOpen(function(v){return !v;});}} style={{width:"100%",display:"flex",justifyContent:"space-between",alignItems:"center",padding:"10px 14px",background:"none",border:"none",cursor:"pointer"}}>
+                <span style={{fontSize:12,fontWeight:600,color:theme.ink}}>{MONTHS[m]+" "+y+(selDs&&!calOpen?" · "+dlabel(selDs):"")}</span>
+                <Icon name={calOpen?"chevD":"chevR"} size={13} color={theme.soft} strokeWidth={2}/>
+              </button>
+              {calOpen&&<MiniCal month={month} setMonth={setMonth} selDay={selDay} setSelDay={setSelDay} events={events}/>}
+            </div>
+
+            <div className="nx-mob-fps"><FilterPills active={section} onChange={setSection} events={events}/></div>
+            <SearchBar value={search} onChange={setSearch}/>
+            {search.trim()
+              ?<DayList events={filtered} title={filtered.length+' resultado'+(filtered.length!==1?"s":"")+' para "'+search+'"'} grouped={true} onEdit={openEdit} onDel={del} onToggleComplete={toggleComplete} onFollowUp={openFollowUp} onSaveTemplate={saveTemplate} locationRef={locationRef} viewAs={viewAs} onShare={openShare}/>
+              :selDs
+                ?<div>
+                  <div style={{padding:"0 18px",display:"flex",justifyContent:"space-between",alignItems:"center"}}>
+                    <div style={{fontSize:9,fontWeight:600,color:theme.softer,letterSpacing:".08em",padding:"14px 0 6px"}}>{dlabel(selDs).toUpperCase()+(selDs===td?" · HOY":"")}</div>
+                    <button onClick={function(){setSelDay(null);}} style={{fontSize:11,color:NX.green,fontWeight:500,background:"none",border:"none",cursor:"pointer"}}>Ver todo</button>
+                  </div>
+                  <DayList events={filtered.filter(function(e){return e.date===selDs;})} onEdit={openEdit} onDel={del} onToggleComplete={toggleComplete} onFollowUp={openFollowUp} onSaveTemplate={saveTemplate} locationRef={locationRef} viewAs={viewAs} onShare={openShare}/>
+                </div>
+                :<div>
+                  <DayList events={filtered.filter(function(e){return e.date===td;})} title={"Hoy · "+dlabel(td)} onEdit={openEdit} onDel={del} onToggleComplete={toggleComplete} onFollowUp={openFollowUp} onSaveTemplate={saveTemplate} locationRef={locationRef} viewAs={viewAs} onShare={openShare}/>
+                  <UpcomingList events={filtered.filter(function(e){return e.date>td;}).slice(0,5)} onEdit={openEdit} onDel={del}/>
+                  <SharedInbox items={sharedWithMe} onAccept={acceptShared} onDismiss={dismissShared}/>
+                </div>}
+          </div>}
+
+          {tab==="calendar"&&<div>
+            <HeroCard nextEv={nextEv} heroLabel={heroLabel} travelInfo={travelInfo} onVoice={function(){setShowVoice(true);}} onNew={openNew} size="sm"/>
+            <MiniCal month={month} setMonth={setMonth} selDay={selDay} setSelDay={setSelDay} events={events}/>
+            <UpcomingList events={events.filter(function(e){return e.date>td;}).slice(0,4)} onEdit={openEdit} onDel={del}/>
+          </div>}
+
+          {tab==="notif"&&<NotifsScreen events={events} td={td} sharedWithMe={sharedWithMe} onAccept={acceptShared} onDismiss={dismissShared}/>}
+          {tab==="settings"&&<div><SettingsScreen settings={settings} onChange={updateSetting} dark={dark} onToggleTheme={toggleTheme} contacts={contacts} setContacts={setContacts} templates={templates} delTemplate={delTemplate} org={org} setOrg={setOrg} famGroup={famGroup} setFamGroup={setFamGroup} notifOk={notifOk} reqNotif={reqNotif}/><div style={{padding:"0 20px 20px"}}><button onClick={onLogout} style={{width:"100%",height:44,borderRadius:10,background:"rgba(220,38,38,.1)",border:"1px solid rgba(220,38,38,.3)",color:"#DC2626",fontSize:13,fontWeight:500,cursor:"pointer",fontFamily:"inherit",display:"flex",alignItems:"center",justifyContent:"center",gap:8}}><Icon name="x" size={14} color="#DC2626"/>Cerrar sesión</button></div></div>}
+        </div>
+        </div>{/* /nx-main */}
+        </div>{/* /nx-wrap */}
+
+        <div className="nx-bnav"><BottomNav active={tab} onTap={handleNavTap} badge={sharedWithMe.length}/></div>
+
+        {selDay&&selDs&&<DaySheet selDs={selDs} events={events} onEdit={openEdit} onDel={del} onToggleComplete={toggleComplete} onFollowUp={openFollowUp} onSaveTemplate={saveTemplate} onNewForDate={openNewForDate} onClose={function(){setSelDay(null);}} locationRef={locationRef} viewAs={viewAs} onShare={openShare}/>}
+        {showShare&&<ShareSheet ev={showShare} onClose={function(){setShowShare(null);}}/>}
+        {showVoice&&<VoiceModal onParsed={onVoiceParsed} onNew={openNew} onClose={function(){setShowVoice(false);}}/>}
+        {showForm&&<FormModal ev={editEv} prefill={prefill} settings={settings} contacts={contacts} templates={templates} onSubmit={upsert} onClose={function(){setShowForm(false);setEditEv(null);setPrefill(null);}}/>}
+      </div>
+    </ThemeCtx.Provider>
+  );
+}
+
+
+// ─── PEPPER SIDEBAR (desktop) ─────────────────────────────────────────────────
+function PepperSidebar(p){
+  var T=useTheme();
+  var month=p.month,setMonth=p.setMonth,selDay=p.selDay,setSelDay=p.setSelDay;
+  var events=p.events,section=p.section,setSection=p.setSection;
+  var onNew=p.onNew,onVoice=p.onVoice,tab=p.tab,setTab=p.setTab;
+  var toggleTheme=p.toggleTheme,dark=p.dark;
+  var secsAll=[{id:"all",label:"Todas",dot:null}].concat(SECS);
+  return(
+    <div style={{display:"flex",flexDirection:"column",height:"100%"}}>
+      <div style={{padding:"20px 16px 14px",borderBottom:"1px solid "+T.lineSoft,flexShrink:0}}>
+        <div style={{fontSize:14,fontWeight:700,color:T.ink,letterSpacing:"-.02em"}}>NexusCalendar</div>
+      </div>
+      <div style={{padding:"12px 16px",borderBottom:"1px solid "+T.lineSoft,display:"flex",flexDirection:"column",gap:6,flexShrink:0}}>
+        <button onClick={onNew} style={{height:36,borderRadius:8,background:NX.green,border:"none",color:"#fff",fontSize:12,fontWeight:600,display:"flex",alignItems:"center",justifyContent:"center",gap:6,cursor:"pointer"}}><Icon name="plus" size={14} color="#fff" strokeWidth={2}/>Nuevo evento</button>
+        <button onClick={onVoice} style={{height:32,borderRadius:8,background:"none",border:"1px solid "+T.line,color:T.soft,fontSize:11,fontWeight:500,display:"flex",alignItems:"center",justifyContent:"center",gap:5,cursor:"pointer"}}><Icon name="mic" size={12} color={T.soft}/>Dictar con voz</button>
+      </div>
+      <div style={{padding:"8px 10px",borderBottom:"1px solid "+T.lineSoft,flexShrink:0}}>
+        <MiniCal month={month} setMonth={setMonth} selDay={selDay} setSelDay={setSelDay} events={events}/>
+      </div>
+      <div style={{padding:"6px 12px",flex:1,overflowY:"auto"}}>
+        <div style={{fontSize:8,fontWeight:600,letterSpacing:".08em",color:T.softer,padding:"8px 4px 5px"}}>SECCIONES</div>
+        {secsAll.map(function(s){
+          var isAc=section===s.id;
+          var cnt=s.id==="all"?events.length:s.id==="familia"?events.filter(function(e){return e.section==="familia"||e.section==="hijos"||e.section==="pareja";}).length:events.filter(function(e){return e.section===s.id;}).length;
+          return(
+            <div key={s.id} onClick={function(){setSection(s.id);}} style={{display:"flex",alignItems:"center",gap:8,padding:"7px 6px",borderRadius:6,cursor:"pointer",background:isAc?(T.isDark?"rgba(255,255,255,.06)":"rgba(0,0,0,.04)"):"none",transition:"background .1s"}}>
+              <span style={{width:7,height:7,borderRadius:"50%",background:s.dot||T.softer,display:"inline-block",flexShrink:0}}/>
+              <span style={{fontSize:12,color:isAc?T.ink:T.soft,fontWeight:isAc?500:400,flex:1}}>{s.label}</span>
+              <span style={{fontSize:10,color:T.softer}}>{cnt}</span>
+            </div>
+          );
+        })}
+      </div>
+      <div style={{padding:"12px 16px",borderTop:"1px solid "+T.lineSoft,display:"flex",gap:6,alignItems:"center",flexShrink:0}}>
+        <button onClick={function(){setTab("notif");}} style={{width:30,height:30,borderRadius:7,background:tab==="notif"?NX.green+"22":"none",border:"1px solid "+(tab==="notif"?NX.green:T.line),display:"flex",alignItems:"center",justifyContent:"center",cursor:"pointer"}}><Icon name="bell" size={13} color={tab==="notif"?NX.green:T.soft}/></button>
+        <button onClick={function(){setTab("settings");}} style={{width:30,height:30,borderRadius:7,background:tab==="settings"?NX.green+"22":"none",border:"1px solid "+(tab==="settings"?NX.green:T.line),display:"flex",alignItems:"center",justifyContent:"center",cursor:"pointer"}}><Icon name="settings" size={13} color={tab==="settings"?NX.green:T.soft}/></button>
+        <div style={{flex:1}}/>
+        <button onClick={toggleTheme} style={{width:30,height:30,borderRadius:7,background:"none",border:"1px solid "+T.line,display:"flex",alignItems:"center",justifyContent:"center",cursor:"pointer"}}><Icon name={dark?"sun":"moon"} size={13} color={T.soft}/></button>
+      </div>
+    </div>
+  );
+}
+
+// ─── HERO CARD ────────────────────────────────────────────────────────────────
+function HeroCard(p){
+  var ev=p.nextEv,onVoice=p.onVoice,onNew=p.onNew,size=p.size||"lg",travelInfo=p.travelInfo,heroLabel=p.heroLabel;
+  var isLg=size==="lg";
+  var s=ev?secOf(ev.section):null;
+  var dur=ev?calcDuration(ev.time,ev.endTime):null;
+  return (
+    <div style={{margin:"4px 18px 14px",borderRadius:14,padding:isLg?"18px":"14px 16px",background:"linear-gradient(135deg,"+NX.green+" 0%,"+NX.greenDark+" 100%)",color:"#fff",position:"relative",overflow:"hidden"}}>
+      <div style={{position:"absolute",top:-30,right:-30,width:140,height:140,borderRadius:"50%",background:"rgba(255,255,255,0.08)",pointerEvents:"none"}}/>
+      <div style={{position:"absolute",bottom:-40,right:50,width:90,height:90,borderRadius:"50%",background:"rgba(255,255,255,0.06)",pointerEvents:"none"}}/>
+      <div style={{position:"relative"}}>
+        {ev?(<div>
+          <div style={{fontSize:9,fontWeight:600,letterSpacing:"0.14em",opacity:0.9,marginBottom:8}}>{heroLabel||"PRÓXIMO EVENTO"}</div>
+          <div style={{fontSize:isLg?17:15,fontWeight:700,letterSpacing:"-0.02em",marginBottom:8,lineHeight:1.25}}>{ev.title}</div>
+          <div style={{display:"flex",flexWrap:"wrap",gap:"5px 12px",fontSize:11,opacity:0.95,marginBottom:travelInfo?8:0}}>
+            <span style={{display:"flex",alignItems:"center",gap:4}}><Icon name="clock" size={11} color="#fff"/>{ev.time}{ev.endTime?" – "+ev.endTime:""}{dur&&<span style={{opacity:0.8}}> · {dur}</span>}</span>
+            {ev.isVirtual?<span style={{display:"flex",alignItems:"center",gap:4}}><Icon name="video" size={11} color="#fff"/>Virtual</span>:ev.address?<span style={{display:"flex",alignItems:"center",gap:4,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap",maxWidth:140}}><Icon name="pin" size={11} color="#fff"/>{ev.address.split(",")[0]}</span>:null}
+            {s&&<span style={{display:"flex",alignItems:"center",gap:4}}><Icon name={s.icon} size={11} color="#fff"/>{s.label}</span>}
+          </div>
+          {travelInfo&&<div style={{display:"inline-flex",alignItems:"center",gap:5,background:"rgba(255,255,255,0.15)",borderRadius:8,padding:"4px 10px",marginBottom:8}}>
+            <Icon name="nav" size={11} color="#fff"/>
+            <span style={{fontSize:10,fontWeight:600}}>Salís a las {travelInfo.departureTime} · ~{travelInfo.mins} min ({travelInfo.km} km)</span>
+          </div>}
+        </div>):(<div style={{marginBottom:8}}><div style={{fontSize:9,fontWeight:600,letterSpacing:"0.14em",opacity:0.9,marginBottom:6}}>AGENDA</div><div style={{fontSize:isLg?17:15,fontWeight:700,letterSpacing:"-0.02em"}}>No hay eventos próximos</div></div>)}
+        <div style={{display:"flex",alignItems:"center",gap:10,marginTop:14}}>
+          <button onClick={onVoice} style={{width:52,height:52,borderRadius:"50%",background:"#fff",border:"none",display:"flex",alignItems:"center",justifyContent:"center",boxShadow:"0 4px 14px rgba(0,0,0,0.18)",flexShrink:0}}><Icon name="mic" size={22} color={NX.green}/></button>
+          <div style={{flex:1}}><div style={{fontSize:12,fontWeight:600,letterSpacing:"-0.01em"}}>Dictar evento</div><div style={{fontSize:10,opacity:0.8,marginTop:1}}>Pepper entiende fechas y lugares</div></div>
+          <button onClick={onNew} style={{width:36,height:36,borderRadius:"50%",background:"rgba(255,255,255,0.18)",border:"1px solid rgba(255,255,255,0.35)",display:"flex",alignItems:"center",justifyContent:"center",flexShrink:0}}><Icon name="edit" size={15} color="#fff"/></button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ─── STATS / FILTER / SEARCH ─────────────────────────────────────────────────
+function StatsRow(p){var T=useTheme(),events=p.events,td=p.td,weekEvs=p.weekEvs;var todayCnt=events.filter(function(e){return e.date===td;}).length;var pending=events.filter(function(e){return e.date>=td&&!e.isVirtual&&!e.address;}).length;var stats=[{l:"HOY",v:todayCnt,sub:"confirmados",c:NX.green},{l:"SEMANA",v:weekEvs.length,sub:"esta semana",c:NX.blue},{l:"PEND.",v:pending,sub:"sin ubicación",c:NX.amber}];return <div style={{padding:"0 18px 14px",display:"grid",gridTemplateColumns:"repeat(3,1fr)",gap:8}}>{stats.map(function(s){return <div key={s.l} style={{background:T.card,border:"1px solid "+T.line,borderRadius:10,padding:"10px 11px"}}><div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:4}}><div style={{fontSize:9,fontWeight:600,letterSpacing:"0.08em",color:T.soft}}>{s.l}</div><span style={{width:5,height:5,borderRadius:3,background:s.c,display:"inline-block"}}/></div><div style={{fontSize:20,fontWeight:700,letterSpacing:"-0.02em",color:T.ink,lineHeight:1}}>{s.v}</div><div style={{fontSize:9,color:T.soft,marginTop:3}}>{s.sub}</div></div>;})}</div>;}
+function FilterPills(p){var T=useTheme(),active=p.active,onChange=p.onChange,events=p.events;return <div style={{padding:"0 18px 10px",display:"flex",gap:6,overflowX:"auto"}}>{[{id:"all",label:"Todas",dot:null}].concat(SECS).map(function(s){var isActive=active===s.id;var cnt=s.id==="all"?events.length:s.id==="familia"?events.filter(function(e){return e.section==="familia"||e.section==="hijos"||e.section==="pareja";}).length:events.filter(function(e){return e.section===s.id;}).length;return <button key={s.id} onClick={function(){onChange(s.id);}} style={{flexShrink:0,height:28,padding:"0 11px",borderRadius:14,border:"1px solid "+(isActive?T.pillBg:T.line),background:isActive?T.pillBg:T.pillIdle,color:isActive?T.pillFg:T.pillIdleFg,fontSize:11,fontWeight:500,display:"flex",alignItems:"center",gap:5}}>{s.dot&&<span style={{width:5,height:5,borderRadius:3,background:s.dot,display:"inline-block"}}/>}{s.label}<span style={{opacity:0.6}}>{cnt}</span></button>;})}</div>;}
+function SearchBar(p){var T=useTheme(),value=p.value,onChange=p.onChange;return <div style={{padding:"0 18px 12px",position:"relative"}}><div style={{position:"absolute",left:30,top:"50%",transform:"translateY(-60%)",pointerEvents:"none"}}><Icon name="search" size={14} color={T.soft}/></div><input value={value} onChange={function(e){onChange(e.target.value);}} placeholder="Buscar eventos…" style={{width:"100%",height:36,paddingLeft:36,paddingRight:value?32:12,borderRadius:10,border:"1px solid "+T.line,background:T.card,color:T.ink,fontSize:13,outline:"none"}}/>{value&&<button onClick={function(){onChange("");}} style={{position:"absolute",right:26,top:"50%",transform:"translateY(-60%)",background:"none",border:"none",padding:0,display:"flex",alignItems:"center"}}><Icon name="x" size={13} color={T.soft}/></button>}</div>;}
+
+// ─── DAY LIST ─────────────────────────────────────────────────────────────────
+function DayList(props){
+  var T=useTheme(),events=props.events,title=props.title,grouped=props.grouped;
+  var onEdit=props.onEdit,onDel=props.onDel,onToggleComplete=props.onToggleComplete;
+  var onFollowUp=props.onFollowUp,onSaveTemplate=props.onSaveTemplate,locationRef=props.locationRef,viewAs=props.viewAs,onShare=props.onShare;
+  var [openId,setOpenId]=useState(null);
+  var sorted=events.slice().sort(function(a,b){return(!!a.completed===!!b.completed)?0:a.completed?1:-1;});
+  if(grouped){
+    var grps={};sorted.forEach(function(e){if(!grps[e.date])grps[e.date]=[];grps[e.date].push(e);});
+    var keys=Object.keys(grps).sort();
+    if(!keys.length)return <div style={{margin:"0 18px 14px",background:T.card,border:"1px solid "+T.line,borderRadius:12,padding:"28px 16px",textAlign:"center",color:T.soft,fontSize:12}}>Sin resultados.</div>;
+    return <div style={{margin:"0 18px 14px"}}><div style={{fontSize:11,fontWeight:600,color:T.soft,marginBottom:10}}>{title}</div>{keys.map(function(date){return <div key={date} style={{marginBottom:10}}><div style={{fontSize:9,fontWeight:600,letterSpacing:"0.1em",color:T.soft,marginBottom:4,textTransform:"uppercase"}}>{dlabel(date)}</div><div style={{background:T.card,border:"1px solid "+T.line,borderRadius:12,overflow:"hidden"}}>{grps[date].map(function(ev,i){return <EventRow key={ev.id} ev={ev} i={i} total={grps[date].length} T={T} openId={openId} setOpenId={setOpenId} onEdit={onEdit} onDel={onDel} onToggle={onToggleComplete} onFollowUp={onFollowUp} onSaveTemplate={onSaveTemplate} locationRef={locationRef}/>;})}</div></div>;})}</div>;
+  }
+  return <div style={{margin:"0 18px 14px",background:T.card,border:"1px solid "+T.line,borderRadius:12,overflow:"hidden"}}>
+    <div style={{padding:"11px 14px",borderBottom:"1px solid "+T.lineSoft,display:"flex",justifyContent:"space-between",alignItems:"center"}}><div style={{fontSize:12,fontWeight:600,color:T.ink,letterSpacing:"-0.01em"}}>{title}</div><div style={{fontSize:10,color:T.soft}}>{events.length} {events.length===1?"evento":"eventos"}</div></div>
+    {!sorted.length?<div style={{padding:"28px 16px",textAlign:"center",color:T.soft,fontSize:12}}>Sin eventos.</div>:sorted.map(function(ev,i){return <EventRow key={ev.id} ev={ev} i={i} total={sorted.length} T={T} openId={openId} setOpenId={setOpenId} onEdit={onEdit} onDel={onDel} onToggle={onToggleComplete} onFollowUp={onFollowUp} onSaveTemplate={onSaveTemplate} locationRef={locationRef} viewAs={viewAs}/>;})}</div>;
+}
+
+function EventRow(props){
+  var ev=props.ev,i=props.i,total=props.total,T=props.T,openId=props.openId,setOpenId=props.setOpenId;
+  var onEdit=props.onEdit,onDel=props.onDel,onToggle=props.onToggle,onFollowUp=props.onFollowUp;
+  var onSaveTemplate=props.onSaveTemplate,locationRef=props.locationRef,viewAs=props.viewAs,onShare=props.onShare;
+  var s=secOf(ev.section);
+  var visHidden=viewAs&&(ev.visibility==="private"||(ev.visibility==="family")||(ev.section!=="trabajo"&&ev.visibility!=="work"));
+  if(visHidden){
+    return <div style={{borderBottom:i<total-1?"1px solid "+T.lineSoft:"none",opacity:0.45}}>
+      <div style={{padding:"11px 14px",display:"flex",gap:11,alignItems:"center"}}>
+        <div style={{minWidth:44}}><div style={{fontSize:13,fontWeight:700,color:T.soft}}>{ev.time}</div></div>
+        <div style={{width:28,height:28,borderRadius:7,background:T.cardSoft,flexShrink:0}}/>
+        <div style={{flex:1}}>
+          <div style={{fontSize:12.5,fontWeight:500,color:T.soft}}>Ocupado</div>
+          <div style={{fontSize:10.5,color:T.softer}}>Evento privado</div>
+        </div>
+        <span style={{fontSize:8.5,color:T.soft,background:T.cardSoft,padding:"3px 7px",borderRadius:9}}>PRIVADO</span>
+      </div>
+    </div>;
+  }
+  var bg=T.isDark?(s.dot+"26"):s.soft;
+  var isOpen=openId===ev.id;
+  var isPast=new Date(ev.date+"T"+ev.time)<new Date();
+  var dur=calcDuration(ev.time,ev.endTime);
+  var mapHref=ev.computedMaps||mapsUrl(ev.address);
+  var prioColor=ev.priority==="urgent"?NX.red:ev.priority==="important"?NX.amber:ev.priority==="normal"?NX.green:"transparent";
+  var travelRow=null;
+  if(ev.coords&&locationRef&&locationRef.current&&!ev.isVirtual&&!isPast){
+    var km=haversineKm(locationRef.current.lat,locationRef.current.lng,ev.coords.lat,ev.coords.lng);
+    var mins=estimateTravelMins(km);
+    var evMs=new Date(ev.date+"T"+ev.time).getTime();
+    travelRow={mins:mins,departureTime:fmtTime(evMs-mins*60000),km:Math.round(km*10)/10};
+  }
+  return <div style={{borderBottom:i<total-1?"1px solid "+T.lineSoft:"none",borderLeft:"3px solid "+prioColor,opacity:ev.completed?0.45:isPast?0.6:1,transition:"opacity .2s"}}>
+    <div style={{padding:"11px 14px 11px 11px",display:"flex",gap:10,alignItems:"center"}}>
+      <button onClick={function(e){e.stopPropagation();onToggle(ev.id);}} style={{width:22,height:22,borderRadius:"50%",border:"1.5px solid "+(ev.completed?NX.green:T.line),background:ev.completed?NX.green:T.cardSoft,display:"flex",alignItems:"center",justifyContent:"center",flexShrink:0}}>
+        {ev.completed&&<Icon name="check" size={11} color="#fff" strokeWidth={2.5}/>}
+      </button>
+      <div onClick={function(){setOpenId(isOpen?null:ev.id);}} style={{display:"flex",gap:10,alignItems:"center",flex:1,minWidth:0,cursor:"pointer"}}>
+        <div style={{minWidth:44}}>
+          <div style={{fontSize:13,fontWeight:700,letterSpacing:"-0.02em",color:T.ink,textDecoration:ev.completed?"line-through":"none"}}>{ev.time}</div>
+          {ev.endTime&&<div style={{fontSize:9,color:T.soft,marginTop:1}}>{ev.endTime}{dur&&" · "+dur}</div>}
+          {!ev.endTime&&<div style={{fontSize:9,color:T.soft,marginTop:1}}>{ev.reminder}m</div>}
+        </div>
+        <div style={{width:28,height:28,borderRadius:7,background:bg,display:"flex",alignItems:"center",justifyContent:"center",flexShrink:0}}><Icon name={s.icon} size={13} color={s.dot}/></div>
+        <div style={{flex:1,minWidth:0}}>
+          <div style={{fontSize:12.5,fontWeight:600,color:T.ink,marginBottom:2,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap",letterSpacing:"-0.01em",textDecoration:ev.completed?"line-through":"none"}}>{ev.title}</div>
+          <div style={{fontSize:10.5,color:T.soft,display:"flex",alignItems:"center",gap:4}}><Icon name={ev.isVirtual?"video":"pin"} size={10} color={T.soft}/><span style={{overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{ev.isVirtual?(ev.virtualLink||"Virtual"):(ev.address||"---")}</span></div>
+        </div>
+        <span style={{fontSize:8.5,fontWeight:600,letterSpacing:"0.08em",color:s.dot,background:bg,padding:"3px 7px",borderRadius:9,flexShrink:0}}>{s.label.toUpperCase()}</span>
+        <Icon name={isOpen?"chevD":"chevR"} size={12} color={T.soft} strokeWidth={2}/>
+      </div>
+    </div>
+    {isOpen&&<div style={{padding:"0 14px 13px 14px",paddingLeft:61,display:"flex",flexDirection:"column",gap:8}}>
+      {ev.notes&&<div style={{fontSize:12,color:T.soft,lineHeight:1.6}}>{ev.notes}</div>}
+      {ev.checklist&&ev.checklist.length>0&&<div style={{background:T.isDark?(NX.green+"0F"):NX.greenSoft,borderRadius:8,padding:"8px 10px"}}>{ev.checklist.map(function(it,ci){return <div key={ci} style={{fontSize:11,color:T.ink2,padding:"3px 0",display:"flex",gap:6,alignItems:"center"}}><Icon name="check" size={10} color={NX.green} strokeWidth={2.4}/>{it}</div>;})}</div>}
+      {!ev.isVirtual&&ev.address&&<div style={{display:"flex",gap:7,alignItems:"flex-start"}}><Icon name="pin" size={12} color={T.soft}/><div style={{fontSize:12,color:T.soft,lineHeight:1.5}}>{ev.address}<br/><a href={mapHref} target="_blank" rel="noopener" style={{color:NX.green,fontWeight:500,fontSize:11}}>Ver en Maps →</a></div></div>}
+      {ev.isVirtual&&ev.virtualLink&&<div style={{display:"flex",gap:7,alignItems:"center"}}><Icon name="video" size={12} color={NX.blue}/><a href={ev.virtualLink} target="_blank" rel="noopener" style={{fontSize:12,color:NX.blue,fontWeight:500}}>Unirse a la reunion</a></div>}
+      {travelRow&&<div style={{display:"inline-flex",alignItems:"center",gap:5,background:T.isDark?(NX.blue+"22"):NX.blueSoft,borderRadius:8,padding:"4px 10px"}}><Icon name="nav" size={11} color={NX.blue}/><span style={{fontSize:11,fontWeight:600,color:NX.blue}}>Salís a las {travelRow.departureTime} · ~{travelRow.mins} min ({travelRow.km} km)</span></div>}
+      {ev.refUrl&&<div style={{display:"flex",gap:7,alignItems:"center"}}><Icon name="link" size={12} color={T.soft}/><a href={ev.refUrl} target="_blank" rel="noopener" style={{fontSize:12,color:NX.green,fontWeight:500,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>Referencia</a></div>}
+      {ev.endTime&&ev.endReminder>0&&<div style={{display:"flex",gap:7,alignItems:"center"}}><Icon name="flag" size={12} color={T.soft}/><span style={{fontSize:11,color:T.soft}}>Aviso de fin: {ev.endReminder} min antes</span></div>}
+      <div style={{display:"flex",gap:8,marginTop:2,flexWrap:"wrap"}}>
+        <button onClick={function(){onEdit(ev);}} style={{height:30,padding:"0 12px",borderRadius:7,background:T.cardSoft,border:"1px solid "+T.line,fontSize:11,fontWeight:500,color:T.ink,display:"flex",alignItems:"center",gap:5}}><Icon name="edit" size={11} color={T.ink}/>Editar</button>
+        <button onClick={function(){onDel(ev.id);}} style={{height:30,padding:"0 12px",borderRadius:7,background:NX.redSoft,border:"none",fontSize:11,fontWeight:500,color:NX.red,display:"flex",alignItems:"center",gap:5}}><Icon name="trash" size={11} color={NX.red}/>Eliminar</button>
+        {isPast&&onFollowUp&&<button onClick={function(){onFollowUp(ev);}} style={{height:30,padding:"0 12px",borderRadius:7,background:T.isDark?(NX.blue+"22"):NX.blueSoft,border:"none",fontSize:11,fontWeight:500,color:NX.blue,display:"flex",alignItems:"center",gap:5}}><Icon name="plus" size={11} color={NX.blue}/>Seguimiento</button>}
+        <button onClick={function(){if(onShare)onShare(ev);}} style={{height:30,padding:"0 12px",borderRadius:7,background:T.isDark?(NX.green+"22"):NX.greenSoft,border:"none",fontSize:11,fontWeight:500,color:NX.green,display:"flex",alignItems:"center",gap:5}}><Icon name="share" size={11} color={NX.green}/>Compartir</button>
+        {onSaveTemplate&&<button onClick={function(){onSaveTemplate(ev);}} style={{height:30,padding:"0 12px",borderRadius:7,background:T.cardSoft,border:"1px solid "+T.line,fontSize:11,fontWeight:500,color:T.soft,display:"flex",alignItems:"center",gap:5}}><Icon name="copy" size={11} color={T.soft}/>Guardar template</button>}
+      </div>
+    </div>}
+  </div>;
+}
+// ─── MINI CAL ─────────────────────────────────────────────────────────────────
+function MiniCal(p){
+  var T=useTheme(),month=p.month,setMonth=p.setMonth,selDay=p.selDay,setSelDay=p.setSelDay,events=p.events;
+  var y=month.getFullYear(),m=month.getMonth();
+  var firstWd=new Date(y,m,1).getDay(),daysIn=new Date(y,m+1,0).getDate();
+  var cells=[];for(var i=0;i<firstWd;i++)cells.push(null);for(var d=1;d<=daysIn;d++)cells.push(d);
+  var td=todayISO(),todayBg=T.isDark?(NX.green+"22"):NX.greenSoft;
+  var now=new Date();var isCurMonth=(y===now.getFullYear()&&m===now.getMonth());
+  return <div style={{margin:"0 18px 14px",background:T.cardSoft,border:"1px solid "+T.line,borderRadius:12,padding:"12px 14px"}}>
+    <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:10}}>
+      <button onClick={function(){setMonth(new Date(y,m-1,1));}} style={{width:24,height:24,border:"1px solid "+T.line,borderRadius:6,background:T.card,display:"flex",alignItems:"center",justifyContent:"center"}}><Icon name="chevL" size={12} color={T.ink}/></button>
+      <div style={{display:"flex",alignItems:"center",gap:8}}><div style={{fontSize:12,fontWeight:600,color:T.ink}}>{MONTHS[m]} {y}</div>{!isCurMonth&&<button onClick={function(){setMonth(new Date());setSelDay(null);}} style={{fontSize:9,fontWeight:600,color:NX.green,background:T.isDark?(NX.green+"22"):NX.greenSoft,border:"none",borderRadius:6,padding:"2px 8px"}}>HOY</button>}</div>
+      <button onClick={function(){setMonth(new Date(y,m+1,1));}} style={{width:24,height:24,border:"1px solid "+T.line,borderRadius:6,background:T.card,display:"flex",alignItems:"center",justifyContent:"center"}}><Icon name="chevR" size={12} color={T.ink}/></button>
+    </div>
+    <div style={{display:"grid",gridTemplateColumns:"repeat(7,1fr)",gap:2,marginBottom:4}}>{WDAYS.map(function(w){return <div key={w} style={{fontSize:9,fontWeight:600,color:T.soft,textAlign:"center",padding:"3px 0"}}>{w}</div>;})}</div>
+    <div style={{display:"grid",gridTemplateColumns:"repeat(7,1fr)",gap:2}}>{cells.map(function(day,idx){var ds=day?(y+"-"+String(m+1).padStart(2,"0")+"-"+String(day).padStart(2,"0")):null;var isToday=ds===td,isSel=day!==null&&day===selDay;var secColors=ds?[].concat(events.filter(function(e){return e.date===ds;}).map(function(e){return secOf(e.section).dot;}).filter(function(v,i,a){return a.indexOf(v)===i;})).slice(0,3):[];var dayBg=isSel?NX.green:isToday?todayBg:day?T.isDark?"rgba(255,255,255,0.06)":"#FFFFFF":"transparent";var dayShadow=day&&!isSel?T.isDark?"0 1px 3px rgba(0,0,0,0.3)":"0 1px 3px rgba(0,0,0,0.08)":"none";var dayBorder=day&&!isSel?"1px solid "+(T.isDark?"rgba(255,255,255,0.05)":"rgba(0,0,0,0.06)"):"none";return <button key={idx} disabled={!day} onClick={function(){if(day)setSelDay(day===selDay?null:day);}} style={{aspectRatio:"1",border:dayBorder,background:dayBg,boxShadow:dayShadow,color:isSel?"#fff":isToday?NX.green:T.ink,fontSize:11,fontWeight:(isToday||isSel)?600:400,borderRadius:6,cursor:day?"pointer":"default",display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center",gap:2,padding:0}}><span>{day||""}</span>{secColors.length>0&&<div style={{display:"flex",gap:2}}>{secColors.map(function(color,ci){return <span key={ci} style={{width:3,height:3,borderRadius:"50%",background:isSel?"#fff":color,display:"inline-block"}}/>;})}</div>}</button>;})}</div>
+  </div>;
+}
+
+// ─── UPCOMING LIST ────────────────────────────────────────────────────────────
+function UpcomingList(p){var T=useTheme(),events=p.events,onEdit=p.onEdit,onDel=p.onDel;if(!events.length)return null;return <div style={{margin:"0 18px 18px",background:T.card,border:"1px solid "+T.line,borderRadius:12,padding:"12px 14px"}}><div style={{fontSize:10,fontWeight:600,letterSpacing:"0.1em",color:T.soft,marginBottom:10}}>PRÓXIMOS DÍAS</div>{events.map(function(ev,i){var s=secOf(ev.section);var mm=parseInt(ev.date.slice(5,7))-1,dd=parseInt(ev.date.slice(8,10));var prioColor=ev.priority==="urgent"?NX.red:ev.priority==="important"?NX.amber:ev.priority==="normal"?NX.green:"transparent";return <div key={ev.id} onClick={function(){if(onEdit)onEdit(ev);}} style={{display:"flex",gap:10,alignItems:"center",padding:"7px 0",borderTop:i>0?"1px solid "+T.lineSoft:"none",borderLeft:"3px solid "+prioColor,paddingLeft:prioColor!=="transparent"?8:0,opacity:ev.completed?0.4:1,cursor:"pointer"}}><div style={{width:34,textAlign:"center",borderRight:"1px solid "+T.line,paddingRight:8,flexShrink:0}}><div style={{fontSize:8,color:T.soft,fontWeight:600,letterSpacing:"0.06em"}}>{MN_ABR[mm].toUpperCase()}</div><div style={{fontSize:14,fontWeight:700,lineHeight:1,marginTop:2,color:T.ink}}>{dd}</div></div><div style={{flex:1,minWidth:0}}><div style={{fontSize:11.5,fontWeight:500,whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis",color:T.ink,textDecoration:ev.completed?"line-through":"none"}}>{ev.title}</div><div style={{fontSize:10,color:T.soft}}>{ev.time}{ev.endTime?" – "+ev.endTime:""} · <span style={{color:s.dot}}>{s.label}</span></div></div><div style={{display:"flex",gap:6,alignItems:"center",flexShrink:0}}>{onDel&&<button onClick={function(e){e.stopPropagation();onDel(ev.id);}} style={{width:26,height:26,borderRadius:6,background:NX.redSoft,border:"none",display:"flex",alignItems:"center",justifyContent:"center",cursor:"pointer"}}><Icon name="trash" size={12} color={NX.red}/></button>}<div style={{opacity:.4}}><Icon name="chevR" size={12} color={T.soft} strokeWidth={2}/></div></div></div>;})}</div>;}
+
+// ─── BOTTOM NAV ───────────────────────────────────────────────────────────────
+function BottomNav(p){var T=useTheme(),active=p.active,onTap=p.onTap,badge=p.badge||0;var items=[{id:"agenda",label:"Agenda",icon:"list"},{id:"calendar",label:"Mes",icon:"calendar"},{id:"voice",label:"Dictar",icon:"mic",isPrimary:true},{id:"notif",label:"Avisos",icon:"bell"},{id:"settings",label:"Ajustes",icon:"settings"}];return <div style={{position:"fixed",bottom:0,left:0,right:0,zIndex:300,display:"flex",justifyContent:"space-around",alignItems:"center",padding:"6px",background:T.navBg,borderTop:"1px solid "+T.line}}>{items.map(function(it){var isActive=it.id===active;if(it.isPrimary)return <button key={it.id} onClick={function(){onTap(it.id);}} style={{width:50,height:50,borderRadius:25,border:"none",background:NX.green,boxShadow:"0 4px 12px rgba(16,185,129,0.4)",display:"flex",alignItems:"center",justifyContent:"center",marginTop:-10}}><Icon name="mic" size={20} color="#fff" strokeWidth={2.2}/></button>;return <button key={it.id} onClick={function(){onTap(it.id);}} style={{flex:1,height:46,border:"none",background:"transparent",display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center",gap:2,color:isActive?NX.green:T.soft}}><div style={{position:"relative",display:"inline-flex"}}><Icon name={it.icon} size={18} strokeWidth={isActive?2:1.6} color={isActive?NX.green:T.soft}/>{it.id==="notif"&&badge>0&&<span style={{position:"absolute",top:-4,right:-6,minWidth:14,height:14,borderRadius:7,background:NX.red,color:"#fff",fontSize:8,fontWeight:700,display:"flex",alignItems:"center",justifyContent:"center",padding:"0 3px",lineHeight:1}}>{badge>9?"9+":badge}</span>}</div><span style={{fontSize:9,fontWeight:isActive?600:500}}>{it.label}</span></button>;})}</div>;}
+
+// ─── NOTIFS SCREEN ────────────────────────────────────────────────────────────
+function NotifsScreen(p){var T=useTheme(),events=p.events,td=p.td,now=new Date(),sharedWithMe=p.sharedWithMe||[],onAccept=p.onAccept,onDismiss=p.onDismiss;var upcoming=events.filter(function(e){if(!e.date||!e.time||e.completed)return false;var evMs=new Date(e.date+"T"+e.time).getTime();return evMs-(e.reminder||30)*60000>now.getTime();}).sort(function(a,b){return new Date(a.date+"T"+a.time)-new Date(b.date+"T"+b.time);}).slice(0,15);var passed=events.filter(function(e){if(!e.date||!e.time)return false;return new Date(e.date+"T"+e.time)<now&&e.date>=td;}).sort(function(a,b){return new Date(b.date+"T"+b.time)-new Date(a.date+"T"+a.time);}).slice(0,5);function RRow(rp){var ev=rp.ev,isPast=rp.isPast;var s=secOf(ev.section);var evMs=new Date(ev.date+"T"+ev.time).getTime();var trigMs=evMs-(ev.reminder||30)*60000;var diff=Math.round((trigMs-now.getTime())/60000);var label=diff>60?Math.round(diff/60)+"h":diff+"min";return <div style={{display:"flex",gap:12,alignItems:"center",padding:"10px 18px",borderBottom:"1px solid "+T.lineSoft,opacity:isPast?0.5:1}}><div style={{width:36,height:36,borderRadius:10,background:T.isDark?(s.dot+"26"):s.soft,display:"flex",alignItems:"center",justifyContent:"center",flexShrink:0}}><Icon name={s.icon} size={16} color={s.dot}/></div><div style={{flex:1,minWidth:0}}><div style={{fontSize:13,fontWeight:600,color:T.ink,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{ev.title}</div><div style={{fontSize:11,color:T.soft,marginTop:2}}>{dlabel(ev.date)} · {ev.time}{ev.endTime?" – "+ev.endTime:""}</div></div><div style={{textAlign:"right",flexShrink:0}}>{!isPast?<div style={{fontSize:10,fontWeight:600,color:NX.green,background:NX.greenSoft,borderRadius:6,padding:"2px 8px"}}>en {label}</div>:<div style={{fontSize:10,color:T.soft}}>pasado</div>}<div style={{fontSize:9,color:T.softer,marginTop:3}}>{ev.reminder}m aviso</div></div></div>;}
+return <div>{upcoming.length>0&&<div style={{marginBottom:14}}><div style={{padding:"0 18px 8px",fontSize:10,fontWeight:600,letterSpacing:"0.1em",color:T.soft}}>PRÓXIMOS AVISOS</div><div style={{background:T.card,borderTop:"1px solid "+T.line,borderBottom:"1px solid "+T.line}}>{upcoming.map(function(ev){return <RRow key={ev.id} ev={ev} isPast={false}/>;})}</div></div>}{passed.length>0&&<div><div style={{padding:"0 18px 8px",fontSize:10,fontWeight:600,letterSpacing:"0.1em",color:T.soft}}>HOY · YA PASARON</div><div style={{background:T.card,borderTop:"1px solid "+T.line,borderBottom:"1px solid "+T.line}}>{passed.map(function(ev){return <RRow key={ev.id} ev={ev} isPast={true}/>;})}</div></div>}{!upcoming.length&&!passed.length&&!sharedWithMe.length&&<div style={{padding:"48px 20px",textAlign:"center",color:T.soft}}><Icon name="bell" size={32} color={T.line}/><div style={{fontSize:14,fontWeight:600,color:T.ink,marginTop:14,marginBottom:6}}>Sin avisos por ahora</div><div style={{fontSize:12}}>Cuando tengas eventos con recordatorio van a aparecer aca.</div></div>}
+{sharedWithMe.length>0&&<div style={{marginTop:16}}><div style={{padding:"0 18px 8px",fontSize:10,fontWeight:600,letterSpacing:"0.1em",color:T.soft}}>COMPARTIDO CONMIGO</div><div style={{background:T.card,borderTop:"1px solid "+T.line,borderBottom:"1px solid "+T.line}}>{sharedWithMe.map(function(sh){var s=secOf(sh.section);var bg=T.isDark?(s.dot+"26"):s.soft;return(<div key={sh.id} style={{display:"flex",gap:12,alignItems:"center",padding:"12px 18px",borderBottom:"1px solid "+T.lineSoft}}><div style={{width:36,height:36,borderRadius:10,background:bg,display:"flex",alignItems:"center",justifyContent:"center",flexShrink:0}}><Icon name={s.icon} size={16} color={s.dot}/></div><div style={{flex:1,minWidth:0}}><div style={{fontSize:13,fontWeight:600,color:T.ink,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{sh.title}</div><div style={{fontSize:11,color:T.soft,marginTop:2}}>{sh.date} - {sh.time}{sh.endTime?" - "+sh.endTime:""}</div><div style={{fontSize:10,color:T.softer,marginTop:1}}>De: {sh.sharedBy}</div></div><div style={{display:"flex",flexDirection:"column",gap:5,flexShrink:0}}><button onClick={function(){onAccept(sh);}} style={{height:26,padding:"0 10px",borderRadius:6,background:NX.green,border:"none",fontSize:10,fontWeight:600,color:"#fff",cursor:"pointer"}}>Agregar</button><button onClick={function(){onDismiss(sh.id);}} style={{height:26,padding:"0 10px",borderRadius:6,background:T.cardSoft,border:"1px solid "+T.line,fontSize:10,fontWeight:500,color:T.soft,cursor:"pointer"}}>Ignorar</button></div></div>);})}</div></div>}
+</div>;}
+
+// ─── SETTINGS SCREEN ──────────────────────────────────────────────────────────
+function SettingsScreen(p){
+  var T=useTheme(),settings=p.settings,onChange=p.onChange,dark=p.dark,onToggleTheme=p.onToggleTheme;
+  var contacts=p.contacts,setContacts=p.setContacts,templates=p.templates,delTemplate=p.delTemplate;
+  var org=p.org||{name:""},setOrg=p.setOrg||function(){};
+  var famGroup=p.famGroup||{name:""},setFamGroup=p.setFamGroup||function(){};
+  var notifOk=p.notifOk,reqNotif=p.reqNotif||function(){};
+  var [newCName,setNewCName]=useState("");var [newCAddr,setNewCAddr]=useState("");
+  var inp={color:T.ink,background:T.cardSoft,border:"1px solid "+T.line,borderRadius:8,padding:"10px 12px",fontSize:13,outline:"none",width:"100%",fontFamily:"'Inter',system-ui,sans-serif"};
+  var lbl={display:"block",marginBottom:5,fontSize:10,fontWeight:600,letterSpacing:"0.08em",textTransform:"uppercase",color:T.soft};
+  function addContact(){if(!newCName.trim())return;setContacts(function(prev){return prev.concat([{id:newId(),name:newCName.trim(),address:newCAddr.trim()}]);});setNewCName("");setNewCAddr("");}
+  function delContact(id){setContacts(function(prev){return prev.filter(function(c){return c.id!==id;});});}
+  return <div style={{paddingTop:4}}>
+    <div style={{padding:"0 18px",marginBottom:18}}><label style={lbl}>Tu nombre</label><input value={settings.name} onChange={function(e){onChange("name",e.target.value);}} placeholder="Fernando" style={inp}/></div>
+    <div style={{padding:"0 18px",marginBottom:18}}><label style={lbl}>Sección por defecto</label><div style={{display:"grid",gridTemplateColumns:"repeat(3,1fr)",gap:6}}>{SECS.map(function(s){var active=settings.defaultSection===s.id;var bg=T.isDark?(s.dot+"26"):s.soft;return <button key={s.id} onClick={function(){onChange("defaultSection",s.id);}} style={{padding:"10px 4px",borderRadius:8,border:"1.5px solid "+(active?s.dot:T.line),background:active?bg:T.cardSoft,cursor:"pointer",display:"flex",flexDirection:"column",alignItems:"center",gap:4}}><Icon name={s.icon} size={16} color={active?s.dot:T.soft}/><span style={{fontSize:9,fontWeight:600,color:active?s.dot:T.soft}}>{s.label.toUpperCase()}</span></button>;})}</div></div>
+    <div style={{padding:"0 18px",marginBottom:18}}><label style={lbl}>Recordatorio por defecto</label><select value={settings.defaultReminder} onChange={function(e){onChange("defaultReminder",Number(e.target.value));}} style={Object.assign({},inp,{appearance:"none"})}>{[[5,"5 min"],[10,"10 min"],[15,"15 min"],[30,"30 min"],[60,"1 hora"],[120,"2 horas"]].map(function(pair){return <option key={pair[0]} value={pair[0]}>{pair[1]} antes</option>;})}</select></div>
+    <div style={{padding:"0 18px",marginBottom:18}}>
+      <label style={lbl}>Notificaciones</label>
+      <div style={{fontSize:11,color:T.soft,marginBottom:10}}>Recibí avisos aunque la app esté en segundo plano.</div>
+      {notifOk
+        ? <div style={{display:"flex",alignItems:"center",gap:10,padding:"12px 14px",background:T.isDark?(NX.green+"0F"):NX.greenSoft,border:"1px solid "+NX.green+"40",borderRadius:10}}>
+            <Icon name="check" size={16} color={NX.green} strokeWidth={2.4}/>
+            <div><div style={{fontSize:13,fontWeight:500,color:T.ink}}>Notificaciones activadas</div><div style={{fontSize:11,color:T.soft}}>Vas a recibir avisos de tus eventos</div></div>
+          </div>
+        : <button onClick={reqNotif} style={{width:"100%",display:"flex",alignItems:"center",gap:12,padding:"12px 14px",background:T.card,border:"1px solid "+T.line,borderRadius:10,cursor:"pointer",textAlign:"left"}}>
+            <div style={{width:36,height:36,borderRadius:10,background:NX.amberSoft,display:"flex",alignItems:"center",justifyContent:"center",flexShrink:0}}><Icon name="bell" size={18} color={NX.amber}/></div>
+            <div style={{flex:1}}><div style={{fontSize:13,fontWeight:500,color:T.ink}}>Activar notificaciones</div><div style={{fontSize:11,color:T.soft}}>Tocá para dar permiso</div></div>
+            <Icon name="chevR" size={14} color={T.soft}/>
+          </button>
+      }
+    </div>
+    <div style={{padding:"0 18px",marginBottom:18}}><div style={lbl}>Tema</div><div onClick={onToggleTheme} style={{display:"flex",alignItems:"center",gap:12,cursor:"pointer",padding:"12px 14px",background:T.card,border:"1px solid "+T.line,borderRadius:10}}><div style={{width:38,height:22,borderRadius:11,background:dark?NX.green:T.line,position:"relative",transition:"background .2s"}}><div style={{position:"absolute",top:3,left:dark?18:3,width:16,height:16,borderRadius:"50%",background:"#FFF",transition:"left .2s",boxShadow:"0 1px 3px rgba(0,0,0,.25)"}}/></div><div><div style={{fontSize:13,fontWeight:500,color:T.ink}}>Modo oscuro</div><div style={{fontSize:11,color:T.soft}}>{dark?"Activado":"Desactivado"}</div></div></div></div>
+    {/* Contactos */}
+    <div style={{padding:"0 18px",marginBottom:18}}>
+      <label style={lbl}>Contactos frecuentes</label>
+      <div style={{fontSize:11,color:T.soft,marginBottom:10}}>Al crear un evento con el nombre de un contacto, se sugiere su dirección automáticamente.</div>
+      {contacts.map(function(c){return <div key={c.id} style={{display:"flex",gap:10,alignItems:"center",padding:"8px 12px",background:T.card,border:"1px solid "+T.line,borderRadius:8,marginBottom:6}}><Icon name="user" size={14} color={T.soft}/><div style={{flex:1,minWidth:0}}><div style={{fontSize:13,fontWeight:600,color:T.ink}}>{c.name}</div>{c.address&&<div style={{fontSize:11,color:T.soft,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{c.address}</div>}</div><button onClick={function(){delContact(c.id);}} style={{background:"none",border:"none",padding:0,color:T.soft,display:"flex"}}><Icon name="x" size={13} color={T.soft}/></button></div>;})}
+      <div style={{display:"flex",flexDirection:"column",gap:6,marginTop:8}}>
+        <input value={newCName} onChange={function(e){setNewCName(e.target.value);}} placeholder="Nombre (ej: Martínez)" style={inp}/>
+        <input value={newCAddr} onChange={function(e){setNewCAddr(e.target.value);}} placeholder="Dirección (ej: Av. Santa Fe 1234)" style={inp}/>
+        <button onClick={addContact} disabled={!newCName.trim()} style={{height:36,borderRadius:8,background:newCName.trim()?NX.green:T.line,border:"none",color:"#fff",fontSize:12,fontWeight:600}}>Agregar contacto</button>
+      </div>
+    </div>
+    {/* Org */}
+    <div style={{padding:"0 18px",marginBottom:18}}><label style={lbl}>Mi organizacion</label><div style={{fontSize:11,color:T.soft,marginBottom:10}}>Los miembros ven tus eventos de Trabajo.</div><input value={org.name} onChange={function(e){setOrg({name:e.target.value});}} placeholder="Nombre de la empresa" style={inp}/>{org.name.trim()&&<div style={{marginTop:10}}>{DEMO_ORG.map(function(m){return <div key={m.id} style={{display:"flex",gap:10,alignItems:"center",padding:"8px 12px",background:T.card,border:"1px solid "+T.line,borderRadius:8,marginBottom:6}}><div style={{width:32,height:32,borderRadius:"50%",background:NX.green,display:"flex",alignItems:"center",justifyContent:"center",flexShrink:0}}><span style={{fontSize:11,fontWeight:700,color:"#fff"}}>{m.ini}</span></div><div style={{flex:1}}><div style={{fontSize:13,fontWeight:600,color:T.ink}}>{m.name}</div><div style={{fontSize:11,color:T.soft}}>{m.role}</div></div><span style={{fontSize:9,fontWeight:600,color:NX.green,background:NX.greenSoft,borderRadius:5,padding:"2px 7px"}}>Activo</span></div>;})}</div>}</div>
+    <div style={{padding:"0 18px",marginBottom:18}}><label style={lbl}>Grupo familiar</label><div style={{fontSize:11,color:T.soft,marginBottom:10}}>Los miembros ven tus eventos de Familia, Hijos y Pareja.</div><input value={famGroup.name} onChange={function(e){setFamGroup({name:e.target.value});}} placeholder="Ej: Familia Garcia" style={inp}/>{famGroup.name.trim()&&<div style={{marginTop:10}}>{DEMO_FAM.map(function(m){return <div key={m.id} style={{display:"flex",gap:10,alignItems:"center",padding:"8px 12px",background:T.card,border:"1px solid "+T.line,borderRadius:8,marginBottom:6}}><div style={{width:32,height:32,borderRadius:"50%",background:NX.amber,display:"flex",alignItems:"center",justifyContent:"center",flexShrink:0}}><span style={{fontSize:11,fontWeight:700,color:"#fff"}}>{m.ini}</span></div><div style={{flex:1}}><div style={{fontSize:13,fontWeight:600,color:T.ink}}>{m.name}</div><div style={{fontSize:11,color:T.soft}}>{m.role}</div></div><span style={{fontSize:9,fontWeight:600,color:NX.amber,background:NX.amberSoft,borderRadius:5,padding:"2px 7px"}}>Activo</span></div>;})}</div>}</div>
+    {/* Templates */}
+    {templates.length>0&&<div style={{padding:"0 18px",marginBottom:18}}>
+      <label style={lbl}>Templates guardados</label>
+      {templates.map(function(t){return <div key={t.id} style={{display:"flex",gap:10,alignItems:"center",padding:"8px 12px",background:T.card,border:"1px solid "+T.line,borderRadius:8,marginBottom:6}}><Icon name="layers" size={14} color={T.soft}/><div style={{flex:1}}><div style={{fontSize:13,fontWeight:600,color:T.ink}}>{t.label}</div><div style={{fontSize:11,color:T.soft}}>{secOf(t.section).label}</div></div><button onClick={function(){delTemplate(t.id);}} style={{background:"none",border:"none",padding:0,color:T.soft,display:"flex"}}><Icon name="x" size={13} color={T.soft}/></button></div>;})}
+    </div>}
+  </div>;
+}
+
+// ─── DAY SHEET ────────────────────────────────────────────────────────────────
+function DaySheet(props){
+  var T=useTheme(),selDs=props.selDs,events=props.events,onEdit=props.onEdit,onDel=props.onDel;
+  var onToggleComplete=props.onToggleComplete,onFollowUp=props.onFollowUp,onSaveTemplate=props.onSaveTemplate;
+  var onNewForDate=props.onNewForDate,onClose=props.onClose,locationRef=props.locationRef;
+  var [openId,setOpenId]=useState(null);
+  var td=todayISO(),isToday=selDs===td;
+  var dayEvs=events.filter(function(e){return e.date===selDs;}).sort(function(a,b){return a.time.localeCompare(b.time);}).sort(function(a,b){return(!!a.completed===!!b.completed)?0:a.completed?1:-1;});
+  return <div onClick={onClose} style={{position:"fixed",inset:0,background:T.isDark?"rgba(0,0,0,0.65)":"rgba(14,19,32,0.45)",zIndex:400,display:"flex",flexDirection:"column",justifyContent:"flex-end"}}>
+    <div onClick={function(e){e.stopPropagation();}} style={{background:T.card,borderTopLeftRadius:24,borderTopRightRadius:24,maxHeight:"78vh",display:"flex",flexDirection:"column",animation:"upIn .26s ease"}}>
+      <div style={{width:36,height:4,borderRadius:2,background:T.line,margin:"10px auto 0",flexShrink:0}}/>
+      <div style={{padding:"14px 20px 10px",borderBottom:"1px solid "+T.lineSoft,display:"flex",justifyContent:"space-between",alignItems:"center",flexShrink:0}}>
+        <div><div style={{fontSize:10,fontWeight:600,letterSpacing:"0.12em",color:isToday?NX.green:T.soft,marginBottom:3}}>{isToday?"HOY":"CALENDARIO"}</div><div style={{fontSize:17,fontWeight:700,letterSpacing:"-0.02em",color:T.ink}}>{dlabel(selDs)+(isToday?" · Hoy":"")}</div></div>
+        <div style={{display:"flex",gap:8,alignItems:"center"}}><span style={{fontSize:11,color:T.soft}}>{dayEvs.length} {dayEvs.length===1?"evento":"eventos"}</span><button onClick={onClose} style={{width:28,height:28,borderRadius:14,background:T.cardSoft,border:"none",display:"flex",alignItems:"center",justifyContent:"center"}}><Icon name="x" size={13} color={T.soft}/></button></div>
+      </div>
+      <div style={{overflowY:"auto",flex:1}}>
+        {!dayEvs.length?<div style={{padding:"32px 20px",textAlign:"center"}}><div style={{fontSize:13,color:T.soft,marginBottom:4}}>Sin eventos este día</div></div>:dayEvs.map(function(ev,i){return <EventRow key={ev.id} ev={ev} i={i} total={dayEvs.length} T={T} openId={openId} setOpenId={setOpenId} onEdit={function(e){onEdit(e);onClose();}} onDel={onDel} onToggle={onToggleComplete} onFollowUp={function(e){onFollowUp(e);onClose();}} onSaveTemplate={onSaveTemplate} locationRef={locationRef} viewAs={props.viewAs} onShare={props.onShare}/>;})}</div>
+      <div style={{padding:"12px 20px 28px",borderTop:"1px solid "+T.lineSoft,flexShrink:0}}>
+        <button onClick={function(){onNewForDate(selDs);}} style={{width:"100%",height:46,borderRadius:12,background:NX.green,border:"none",color:"#fff",fontSize:13,fontWeight:700,display:"flex",alignItems:"center",justifyContent:"center",gap:8,boxShadow:"0 4px 14px rgba(16,185,129,0.3)"}}><Icon name="plus" size={16} color="#fff" strokeWidth={2.4}/>Agregar evento para {dlabel(selDs).split(" ").slice(0,2).join(" ")}</button>
+      </div>
+    </div>
+  </div>;
+}
+
+// ─── VOICE MODAL ──────────────────────────────────────────────────────────────
+function VoiceModal(props){
+  var T=useTheme(),onParsed=props.onParsed,onNew=props.onNew,onClose=props.onClose;
+  var [phase,setPhase]=useState("idle");var [transcript,setTranscript]=useState("");var [errMsg,setErrMsg]=useState("");
+  var recognRef=useRef(null),txRef=useRef("");
+  var SR=typeof window!=="undefined"&&(window.SpeechRecognition||window.webkitSpeechRecognition);
+  function startListening(){if(!SR){setPhase("textfallback");return;}txRef.current="";setTranscript("");setPhase("listening");var recog=new SR();recog.lang="es-AR";recog.interimResults=true;recog.continuous=true;var _finalTx="";var _finalIdx=new Set();recog.onresult=function(e){var interim="";for(var i=0;i<e.results.length;i++){if(e.results[i].isFinal){if(!_finalIdx.has(i)){_finalIdx.add(i);_finalTx+=e.results[i][0].transcript;}}else{interim=e.results[i][0].transcript;}}var combined=(_finalTx+interim).trim();txRef.current=combined;setTranscript(combined);};recog.onerror=function(e){recognRef.current=null;if(e.error==="not-allowed"){setPhase("textfallback");}else if(e.error==="no-speech"){setPhase(txRef.current.trim()?"ready":"idle");}else{setPhase("error");setErrMsg("Error: "+e.error);}};recog.onend=function(){if(recognRef.current===null)return;};recognRef.current=recog;try{recog.start();}catch(e){setPhase("textfallback");}}
+  function stopAndProcess(){var text=txRef.current;if(recognRef.current){recognRef.current.stop();recognRef.current=null;}if(text.trim())doParse(text);else setPhase("idle");}
+  function cancelListening(){if(recognRef.current){recognRef.current.abort();recognRef.current=null;}setPhase("idle");txRef.current="";setTranscript("");}
+  async function doParse(text){setPhase("processing");try{var p=await parseVoiceWithClaude(text);onParsed(p);}catch(e){setPhase("error");setErrMsg("No pude interpretar. Corregí el texto.");}}
+  function parseManual(){if(transcript.trim())doParse(transcript);}
+  function handleClose(){cancelListening();onClose();}
+  var EX=["Reunión con Martínez mañana a las 10 hasta las 11, en Av. Santa Fe 1234, llevar contrato","Fútbol de Camilo los lunes y miércoles a las 17, hasta las 18, importante","Cena de aniversario con Caro el sábado a las 21, La Cabrera"];
+  return <div onClick={handleClose} style={{position:"fixed",inset:0,background:T.isDark?"rgba(0,0,0,0.75)":"rgba(14,19,32,0.55)",zIndex:600,display:"flex",flexDirection:"column",justifyContent:"flex-end"}}>
+    <div onClick={function(e){e.stopPropagation();}} style={{background:T.card,borderTopLeftRadius:24,borderTopRightRadius:24,padding:"10px 22px 32px",animation:"upIn .28s ease",maxHeight:"88vh",overflowY:"auto"}}>
+      <div style={{width:36,height:4,borderRadius:2,background:T.line,margin:"0 auto 16px"}}/>
+      <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:18}}><div><div style={{fontSize:10,fontWeight:600,letterSpacing:"0.12em",color:phase==="listening"?NX.green:T.soft}}>{phase==="listening"?"● ESCUCHANDO":phase==="processing"?"● PROCESANDO":"VOZ A EVENTO"}</div><div style={{fontSize:18,fontWeight:700,letterSpacing:"-0.02em",marginTop:3,color:T.ink}}>{phase==="listening"?"Hablá tranquilo":phase==="processing"?"Interpretando…":phase==="textfallback"?"Escribí tu evento":"Dictá tu evento"}</div></div><button onClick={handleClose} style={{width:30,height:30,borderRadius:15,background:T.cardSoft,border:"none",display:"flex",alignItems:"center",justifyContent:"center"}}><Icon name="x" size={14} color={T.ink2}/></button></div>
+      {phase==="textfallback"&&<div style={{display:"flex",flexDirection:"column",gap:12}}><div style={{fontSize:12,color:T.soft,lineHeight:1.65,background:T.cardSoft,padding:"10px 12px",borderRadius:8}}>Micrófono no disponible en esta preview. <strong style={{color:T.ink}}>Escribí el evento en lenguaje natural.</strong></div><textarea autoFocus rows={3} value={transcript} onChange={function(e){setTranscript(e.target.value);txRef.current=e.target.value;}} placeholder={EX[0]} style={{color:T.ink,background:T.cardSoft,border:"1px solid "+T.line,borderRadius:10,padding:"10px 12px",fontSize:13,outline:"none",width:"100%",resize:"vertical",lineHeight:1.6}}/>{EX.map(function(ex,i){return <div key={i} onClick={function(){setTranscript(ex);txRef.current=ex;}} style={{fontSize:11.5,color:T.soft,lineHeight:1.6,cursor:"pointer",padding:"8px 10px",borderRadius:8,border:"1px solid "+T.line,background:T.cardSoft}}>"{ex}"</div>;})}<button onClick={parseManual} disabled={!transcript.trim()} style={{width:"100%",height:46,borderRadius:12,background:transcript.trim()?NX.green:T.line,border:"none",color:"#fff",fontSize:13,fontWeight:700,display:"flex",alignItems:"center",justifyContent:"center",gap:8}}><Icon name="check" size={15} color="#fff" strokeWidth={2.4}/>Interpretar y crear evento</button><button onClick={function(){handleClose();onNew();}} style={{width:"100%",height:40,borderRadius:10,background:T.cardSoft,border:"1px dashed "+T.line,fontSize:12,fontWeight:500,color:T.soft}}>O rellenar el formulario manualmente</button></div>}
+      {phase==="idle"&&<div style={{display:"flex",flexDirection:"column",gap:12}}><div style={{display:"flex",justifyContent:"center",marginBottom:4}}><button onClick={startListening} style={{width:80,height:80,borderRadius:"50%",background:NX.greenSoft,border:"2px solid "+NX.green,display:"flex",alignItems:"center",justifyContent:"center"}}><Icon name="mic" size={32} color={NX.green}/></button></div><div style={{textAlign:"center",fontSize:11,fontWeight:600,letterSpacing:"0.08em",color:T.soft}}>TOCÁ Y HABLÁ</div>{EX.map(function(ex,i){return <div key={i} onClick={function(){setTranscript(ex);txRef.current=ex;setPhase("textfallback");}} style={{fontSize:11.5,color:T.soft,lineHeight:1.6,cursor:"pointer",padding:"8px 10px",borderRadius:8,border:"1px solid "+T.line,background:T.cardSoft}}>"{ex}"</div>;})}<button onClick={function(){handleClose();onNew();}} style={{width:"100%",height:40,borderRadius:10,background:T.cardSoft,border:"1px dashed "+T.line,fontSize:12,fontWeight:500,color:T.soft}}>Prefiero escribirlo manualmente</button></div>}
+      {phase==="listening"&&<div style={{display:"flex",flexDirection:"column",gap:14}}><div style={{display:"flex",alignItems:"center",justifyContent:"center",gap:3,height:64}}>{Array.from({length:30}).map(function(_,i){var h=12+Math.abs(Math.sin(i*0.7))*42+(i>9&&i<21?16:0);return <div key={i} style={{width:3,height:h,borderRadius:2,background:(i>9&&i<21)?NX.green:T.line}}/>;})}</div>{transcript&&<div style={{background:T.isDark?(NX.green+"1A"):NX.greenSoft,border:"1px solid "+NX.green+"30",borderRadius:12,padding:"12px 14px"}}><div style={{fontSize:9,fontWeight:600,letterSpacing:"0.1em",color:NX.green,marginBottom:5}}>TE ENTENDÍ</div><div style={{fontSize:13,color:T.ink,lineHeight:1.4}}>"{transcript}"</div></div>}<button onClick={stopAndProcess} style={{width:"100%",height:46,borderRadius:12,background:NX.green,border:"none",color:"#fff",fontSize:13,fontWeight:700,display:"flex",alignItems:"center",justifyContent:"center",gap:8,boxShadow:"0 4px 14px rgba(16,185,129,0.3)"}}><Icon name="check" size={15} color="#fff" strokeWidth={2.4}/>Listo — crear evento</button></div>}
+      {phase==="processing"&&<div style={{display:"flex",flexDirection:"column",alignItems:"center",gap:14,padding:"24px 0"}}><div style={{display:"flex",gap:6}}>{[0,1,2].map(function(i){return <div key={i} style={{width:8,height:8,borderRadius:"50%",background:NX.green,animation:"dotPulse 1.4s "+(i*0.16)+"s infinite"}}/>;})}</div><div style={{fontSize:12,color:T.soft}}>Interpretando con IA…</div></div>}
+      {phase==="error"&&<div style={{display:"flex",flexDirection:"column",gap:12}}><div style={{background:NX.redSoft,border:"1px solid "+NX.red+"44",borderRadius:10,padding:"12px 14px"}}><div style={{fontSize:9,fontWeight:600,letterSpacing:"0.1em",color:NX.red,marginBottom:5}}>ERROR</div><div style={{fontSize:13,color:T.ink,lineHeight:1.6}}>{errMsg}</div></div><button onClick={function(){setPhase("idle");setErrMsg("");txRef.current="";setTranscript("");}} style={{height:40,borderRadius:10,background:T.cardSoft,border:"1px solid "+T.line,fontSize:12,fontWeight:500,color:T.ink}}>Reintentar</button></div>}
+    </div>
+  </div>;
+}
+
+// ─── FORM MODAL ───────────────────────────────────────────────────────────────
+function FormModal(props){
+  var T=useTheme(),ev=props.ev,pf=props.prefill,cfg=props.settings||{},onSubmit=props.onSubmit,onClose=props.onClose;
+  var contacts=props.contacts||[],templates=props.templates||[];
+  var src=ev||pf||{};
+  function defVis(s){return s==="trabajo"?"work":(s==="familia"||s==="hijos"||s==="pareja")?"family":"private";}
+  var [f,setF]=useState({section:src.section||(cfg.defaultSection||"trabajo"),title:src.title||"",date:src.date||todayISO(),time:src.time||"09:00",endTime:src.endTime||"",endReminder:src.endReminder||0,isVirtual:src.isVirtual||false,address:src.address||"",virtualLink:src.virtualLink||"",notes:src.notes||"",reminder:src.reminder||(cfg.defaultReminder||30),priority:src.priority||"none",visibility:src.visibility||defVis(src.section||(cfg.defaultSection||"trabajo")),recurrence:src.recurrence||{freq:"none",days:[]},refUrl:src.refUrl||"",checklist:src.checklist||[]});
+  var [newItem,setNewItem]=useState("");var [showTplSheet,setShowTplSheet]=useState(false);
+  function set(k,v){setF(function(p){return Object.assign({},p,{[k]:v});});}
+  function setRec(k,v){setF(function(p){return Object.assign({},p,{recurrence:Object.assign({},p.recurrence,{[k]:v})});});}
+  function toggleRecDay(d){var days=f.recurrence.days.slice();var idx=days.indexOf(d);if(idx===-1)days.push(d);else days.splice(idx,1);setRec("days",days);}
+  function addCheckItem(){if(!newItem.trim())return;set("checklist",f.checklist.concat([newItem.trim()]));setNewItem("");}
+  function delCheckItem(i){set("checklist",f.checklist.filter(function(_,ci){return ci!==i;}));}
+
+  // Sugerencia de contacto cuando coincide el título
+  var contactSuggestion=null;
+  if(f.title.trim()&&!f.address){contactSuggestion=contacts.find(function(c){return f.title.toLowerCase().indexOf(c.name.toLowerCase())!==-1;});}
+
+  var computedMap=mapsUrl(f.address);
+  var dur=calcDuration(f.time,f.endTime);
+  var endTimeValid=f.endTime&&!!calcDuration(f.time,f.endTime);
+  var recPrev=recurrencePreview(f.recurrence.freq,f.recurrence.days,f.date);
+  function submit(){if(!f.title.trim()||!f.date||!f.time){alert("Completá título, fecha y hora.");return;}if(f.endTime&&!endTimeValid){alert("La hora de fin debe ser posterior al inicio.");return;}if(f.recurrence.freq==="weekly"&&f.recurrence.days.length===0){alert("Seleccioná al menos un día para la repetición semanal.");return;}onSubmit(Object.assign({},f,{computedMaps:computedMap}));}
+  function applyTemplate(tpl){setF(function(p){return Object.assign({},p,{section:tpl.section||p.section,isVirtual:tpl.isVirtual||false,address:tpl.address||"",virtualLink:tpl.virtualLink||"",notes:tpl.notes||"",reminder:tpl.reminder||p.reminder,priority:tpl.priority||"none",recurrence:tpl.recurrence||{freq:"none",days:[]},refUrl:tpl.refUrl||"",checklist:tpl.checklist||[],endReminder:tpl.endReminder||0});});setShowTplSheet(false);}
+  var inp={color:T.ink,background:T.cardSoft,border:"1px solid "+T.line,borderRadius:8,padding:"10px 12px",fontSize:13,outline:"none",width:"100%",fontFamily:"'Inter',system-ui,sans-serif"};
+  var lbl={display:"block",marginBottom:5,fontSize:10,fontWeight:600,letterSpacing:"0.08em",textTransform:"uppercase",color:T.soft};
+  return <div onClick={onClose} style={{position:"fixed",inset:0,background:T.isDark?"rgba(0,0,0,0.75)":"rgba(14,19,32,0.55)",zIndex:500,display:"flex",flexDirection:"column",justifyContent:"flex-end"}}>
+    <div onClick={function(e){e.stopPropagation();}} style={{background:T.card,borderTopLeftRadius:24,borderTopRightRadius:24,padding:"10px 22px 40px",maxHeight:"94vh",overflowY:"auto",animation:"upIn .28s ease"}}>
+      <div style={{width:36,height:4,borderRadius:2,background:T.line,margin:"0 auto 16px"}}/>
+      <div style={{display:"flex",justifyContent:"space-between",alignItems:"flex-start",marginBottom:16}}>
+        <div><div style={{fontSize:18,fontWeight:700,letterSpacing:"-0.02em",color:T.ink}}>{ev?"Editar evento":pf?"Confirmá el evento":"Nuevo evento"}</div>{pf&&!ev&&<div style={{fontSize:9,fontWeight:600,letterSpacing:"0.1em",color:NX.green,marginTop:4}}>GENERADO POR IA · REVISÁ LOS DATOS</div>}</div>
+        <div style={{display:"flex",gap:8,alignItems:"center"}}>
+          {templates.length>0&&<button onClick={function(){setShowTplSheet(true);}} style={{height:28,padding:"0 10px",borderRadius:7,background:T.cardSoft,border:"1px solid "+T.line,fontSize:10,fontWeight:600,color:T.soft,display:"flex",alignItems:"center",gap:4}}><Icon name="layers" size={11} color={T.soft}/>Template</button>}
+          <button onClick={onClose} style={{width:30,height:30,borderRadius:15,background:T.cardSoft,border:"none",display:"flex",alignItems:"center",justifyContent:"center"}}><Icon name="x" size={14} color={T.ink2}/></button>
+        </div>
+      </div>
+      <div style={{display:"flex",flexDirection:"column",gap:18}}>
+        {/* Sección */}
+        <div>
+          <label style={lbl}>Sección</label>
+          <div style={{display:"grid",gridTemplateColumns:"repeat(3,1fr)",gap:6}}>{SECS.map(function(s){var isFamily=s.id==="familia";var activeMain=isFamily?(f.section==="familia"||f.section==="hijos"||f.section==="pareja"):f.section===s.id;var bg=T.isDark?(s.dot+"26"):s.soft;return <button key={s.id} onClick={function(){set("section",s.id);set("visibility",defVis(s.id));}} style={{padding:"10px 4px",borderRadius:8,border:"1.5px solid "+(activeMain?s.dot:T.line),background:activeMain?bg:T.cardSoft,cursor:"pointer",transition:"all 0.15s",display:"flex",flexDirection:"column",alignItems:"center",gap:4}}><Icon name={s.icon} size={18} color={activeMain?s.dot:T.soft}/><span style={{fontSize:9,fontWeight:600,letterSpacing:"0.07em",color:activeMain?s.dot:T.soft}}>{s.label.toUpperCase()}</span></button>;})}
+          </div>
+          {(f.section==="familia"||f.section==="hijos"||f.section==="pareja")&&<div style={{marginTop:8}}>
+            <div style={{fontSize:9,fontWeight:600,letterSpacing:"0.08em",color:T.soft,marginBottom:6}}>SUBSECCIÓN</div>
+            <div style={{display:"flex",gap:6}}>{SUBSECS.familia.map(function(sub){var active=f.section===sub.id;return <button key={sub.id} onClick={function(){set("section",sub.id);}} style={{flex:1,height:32,borderRadius:8,border:"1.5px solid "+(active?"#F59E0B":T.line),background:active?T.isDark?"rgba(245,158,11,0.2)":"#FEF3C7":T.cardSoft,cursor:"pointer",display:"flex",alignItems:"center",justifyContent:"center",gap:5}}><Icon name={sub.icon} size={13} color={active?"#F59E0B":T.soft}/><span style={{fontSize:9,fontWeight:600,color:active?"#F59E0B":T.soft}}>{sub.label.toUpperCase()}</span></button>;})}
+            </div>
+          </div>}
+        </div>
+        {/* Prioridad */}
+        <div><label style={lbl}>Prioridad</label><div style={{display:"flex",gap:6}}>{PRIORITIES.map(function(p){var active=f.priority===p.id;return <button key={p.id} onClick={function(){set("priority",p.id);}} style={{flex:1,height:32,borderRadius:8,border:"1.5px solid "+(active&&p.color!=="transparent"?p.color:T.line),background:active&&p.color!=="transparent"?(T.isDark?p.color+"22":p.color+"15"):T.cardSoft,cursor:"pointer",display:"flex",alignItems:"center",justifyContent:"center",gap:5,transition:"all 0.15s"}}>{p.color!=="transparent"&&<span style={{width:7,height:7,borderRadius:"50%",background:active?p.color:T.soft,display:"inline-block"}}/>}<span style={{fontSize:9,fontWeight:600,letterSpacing:"0.06em",color:active&&p.color!=="transparent"?p.color:T.soft}}>{p.label.toUpperCase()}</span></button>;})}</div></div>
+        {/* Visibilidad */}
+        <div>
+          <label style={lbl}>Visibilidad</label>
+          <div style={{display:"grid",gridTemplateColumns:"repeat(3,1fr)",gap:6,marginBottom:6}}>
+            {VISIBILITY.map(function(vis){
+              var active=f.visibility===vis.id;
+              return(
+                <button key={vis.id} onClick={function(){set("visibility",vis.id);}} style={{height:36,borderRadius:8,border:"1.5px solid "+(active?vis.color:T.line),background:active?(T.isDark?vis.color+"22":vis.color+"15"):T.cardSoft,cursor:"pointer",display:"flex",alignItems:"center",justifyContent:"center",gap:6,transition:"all 0.15s"}}>
+                  <Icon name={vis.icon} size={13} color={active?vis.color:T.soft}/>
+                  <span style={{fontSize:9,fontWeight:600,letterSpacing:"0.06em",color:active?vis.color:T.soft}}>{vis.label.toUpperCase()}</span>
+                </button>
+              );
+            })}
+          </div>
+          <div style={{fontSize:10,color:T.softer,paddingLeft:2}}>
+            {f.visibility==="private"&&"Solo vos podés ver este evento"}
+            {f.visibility==="work"&&"Visible para tu equipo"}
+            {f.visibility==="family"&&"Visible para tu grupo familiar"}
+          </div>
+        </div>
+        {/* Titulo */}
+        <div>
+          <label style={lbl}>Título</label>
+          <input value={f.title} onChange={function(e){set("title",e.target.value);}} placeholder="Ej: Reunión con cliente…" style={inp}/>
+          {contactSuggestion&&<button onClick={function(){set("address",contactSuggestion.address);}} style={{marginTop:6,display:"flex",alignItems:"center",gap:5,fontSize:11,color:NX.green,fontWeight:600,background:"none",border:"none",padding:0}}><Icon name="user" size={11} color={NX.green}/>Completar con datos de {contactSuggestion.name} →</button>}
+        </div>
+        {/* Fecha */}
+        <div><label style={lbl}>Fecha</label><input type="date" value={f.date} onChange={function(e){set("date",e.target.value);}} style={inp}/></div>
+        {/* Horario */}
+        <div><label style={lbl}>Horario</label><div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:10}}><div><div style={{fontSize:9,color:T.soft,marginBottom:4}}>INICIO</div><input type="time" value={f.time} onChange={function(e){set("time",e.target.value);}} style={inp}/></div><div><div style={{fontSize:9,color:T.soft,marginBottom:4}}>FIN (opcional)</div><input type="time" value={f.endTime} onChange={function(e){set("endTime",e.target.value);}} style={inp}/></div></div>{dur&&<div style={{marginTop:6,display:"flex",alignItems:"center",gap:6}}><Icon name="clock" size={11} color={NX.green}/><span style={{fontSize:11,color:NX.green,fontWeight:500}}>Duración: {dur}</span><span style={{fontSize:10,color:T.soft}}>· ajustá los horarios para modificar</span></div>}{f.endTime&&!endTimeValid&&<div style={{marginTop:6,fontSize:11,color:NX.red}}>La hora de fin debe ser posterior al inicio.</div>}</div>
+        {/* Aviso inicio */}
+        <div><label style={lbl}>Aviso de inicio</label><select value={f.reminder} onChange={function(e){set("reminder",Number(e.target.value));}} style={Object.assign({},inp,{appearance:"none"})}>{[[5,"5 min"],[10,"10 min"],[15,"15 min"],[30,"30 min"],[60,"1 hora"],[120,"2 horas"],[1440,"1 día"]].map(function(pair){return <option key={pair[0]} value={pair[0]}>{pair[1]} antes del inicio</option>;})}</select></div>
+        {/* Aviso fin */}
+        {endTimeValid&&<div style={{background:T.isDark?(NX.amber+"0F"):NX.amberSoft,border:"1px solid "+NX.amber+"40",borderRadius:10,padding:"12px 14px"}}><label style={Object.assign({},lbl,{color:NX.amber})}>Aviso de finalización</label><div style={{fontSize:11,color:T.soft,marginBottom:8}}>Avisamos antes de que termine el evento a las {f.endTime}.</div><select value={f.endReminder} onChange={function(e){set("endReminder",Number(e.target.value));}} style={Object.assign({},inp,{appearance:"none",background:T.card})}><option value={0}>Sin aviso de finalización</option>{[[5,"5 min"],[10,"10 min"],[15,"15 min"],[30,"30 min"]].map(function(pair){return <option key={pair[0]} value={pair[0]}>{pair[1]} antes del fin</option>;})}</select></div>}
+        {/* Virtual */}
+        <div style={{display:"flex",alignItems:"center",gap:12,cursor:"pointer"}} onClick={function(){set("isVirtual",!f.isVirtual);}}><div style={{width:38,height:22,borderRadius:11,background:f.isVirtual?NX.green:T.line,position:"relative",transition:"background 0.2s",flexShrink:0}}><div style={{position:"absolute",top:3,left:f.isVirtual?18:3,width:16,height:16,borderRadius:"50%",background:"#FFF",transition:"left 0.2s",boxShadow:"0 1px 3px rgba(0,0,0,0.25)"}}/></div><span style={{fontSize:13,color:T.ink}}>Reunión virtual (Meet / Zoom)</span></div>
+        {/* Ubicación */}
+        {!f.isVirtual?<div><label style={lbl}>Dirección</label><input value={f.address} onChange={function(e){set("address",e.target.value);}} placeholder="Av. Corrientes 1234, CABA" style={inp}/>{f.address.trim()&&<div style={{marginTop:6,display:"flex",gap:6,alignItems:"center"}}><Icon name="pin" size={11} color={T.soft}/><a href={computedMap} target="_blank" rel="noreferrer" style={{fontSize:11,color:NX.green,fontWeight:500}}>Ver en Google Maps →</a></div>}</div>:<div><label style={lbl}>Link de la reunión</label><input value={f.virtualLink} onChange={function(e){set("virtualLink",e.target.value);}} placeholder="https://meet.google.com/xxx" style={inp}/></div>}
+        {/* Checklist */}
+        <div>
+          <label style={lbl}>Recordá llevar / hacer</label>
+          {f.checklist.map(function(item,ci){return <div key={ci} style={{display:"flex",gap:8,alignItems:"center",marginBottom:6}}><span style={{flex:1,fontSize:13,color:T.ink}}>{item}</span><button onClick={function(){delCheckItem(ci);}} style={{background:"none",border:"none",padding:0,color:T.soft,display:"flex"}}><Icon name="x" size={13} color={T.soft}/></button></div>;})}
+          <div style={{display:"flex",gap:8}}><input value={newItem} onChange={function(e){setNewItem(e.target.value);}} onKeyDown={function(e){if(e.key==="Enter"){e.preventDefault();addCheckItem();}}} placeholder="Ej: Contrato firmado" style={Object.assign({},inp,{flex:1})}/><button onClick={addCheckItem} disabled={!newItem.trim()} style={{width:36,height:41,borderRadius:8,background:newItem.trim()?NX.green:T.line,border:"none",display:"flex",alignItems:"center",justifyContent:"center",flexShrink:0}}><Icon name="plus" size={16} color="#fff"/></button></div>
+        </div>
+        {/* Notas */}
+        <div><label style={lbl}>Notas</label><textarea value={f.notes} onChange={function(e){set("notes",e.target.value);}} placeholder="Contexto adicional…" rows={3} style={Object.assign({},inp,{resize:"vertical",lineHeight:1.6})}/></div>
+        {/* Link ref */}
+        <div><label style={lbl}>Link de referencia (opcional)</label><div style={{position:"relative"}}><input value={f.refUrl} onChange={function(e){set("refUrl",e.target.value);}} placeholder="https://…" style={Object.assign({},inp,{paddingLeft:34})}/><div style={{position:"absolute",top:"50%",left:10,transform:"translateY(-50%)",pointerEvents:"none"}}><Icon name="link" size={14} color={T.soft}/></div></div></div>
+        {/* Repetición */}
+        <div>
+          <label style={lbl}>Repetición</label>
+          <div style={{display:"grid",gridTemplateColumns:"repeat(4,1fr)",gap:6,marginBottom:10}}>{[{id:"none",label:"Nunca"},{id:"weekly",label:"Semanal"},{id:"monthly",label:"Mensual"},{id:"annual",label:"Anual"}].map(function(opt){var active=f.recurrence.freq===opt.id;return <button key={opt.id} onClick={function(){setRec("freq",opt.id);if(opt.id==="weekly"&&f.recurrence.days.length===0){var dt=new Date(f.date+"T12:00:00");setRec("days",[dt.getDay()]);}}} style={{height:34,borderRadius:8,border:"1.5px solid "+(active?NX.green:T.line),background:active?(T.isDark?NX.green+"22":NX.greenSoft):T.cardSoft,color:active?NX.green:T.soft,fontSize:11,fontWeight:active?600:500,cursor:"pointer",transition:"all 0.15s"}}>{opt.label}</button>;})}</div>
+          {f.recurrence.freq==="weekly"&&<div style={{marginBottom:8}}><div style={{fontSize:10,color:T.soft,marginBottom:6}}>Días de la semana</div><div style={{display:"flex",gap:5}}>{WEEK_DAYS.map(function(wd){var active=f.recurrence.days.indexOf(wd.d)!==-1;return <button key={wd.d} onClick={function(){toggleRecDay(wd.d);}} style={{flex:1,height:32,borderRadius:7,border:"1.5px solid "+(active?NX.green:T.line),background:active?(T.isDark?NX.green+"22":NX.greenSoft):T.cardSoft,color:active?NX.green:T.soft,fontSize:10,fontWeight:active?700:400,cursor:"pointer",transition:"all 0.15s"}}>{wd.l}</button>;})}</div></div>}
+          {recPrev&&<div style={{display:"flex",alignItems:"center",gap:6,padding:"8px 10px",borderRadius:7,background:T.isDark?(NX.green+"0F"):NX.greenSoft}}><Icon name="repeat" size={11} color={NX.green}/><span style={{fontSize:11,color:NX.green,fontWeight:500}}>{recPrev}</span></div>}
+        </div>
+        {/* Submit */}
+        <button onClick={submit} style={{width:"100%",height:48,borderRadius:12,background:NX.green,border:"none",color:"#fff",fontSize:14,fontWeight:700,letterSpacing:"-0.01em",boxShadow:"0 4px 14px rgba(16,185,129,0.3)",display:"flex",alignItems:"center",justifyContent:"center",gap:8}}>
+          <Icon name={ev?"check":"plus"} size={16} color="#fff" strokeWidth={2.4}/>
+          {ev?"Guardar cambios":f.recurrence.freq!=="none"&&recPrev?"Crear "+recPrev.split(" ")[1]+" eventos":"Crear evento"}
+        </button>
+      </div>
+    </div>
+    {/* Template picker sheet */}
+    {showTplSheet&&<div onClick={function(){setShowTplSheet(false);}} style={{position:"fixed",inset:0,background:"rgba(0,0,0,0.5)",zIndex:700,display:"flex",flexDirection:"column",justifyContent:"flex-end"}}>
+      <div onClick={function(e){e.stopPropagation();}} style={{background:T.card,borderTopLeftRadius:20,borderTopRightRadius:20,padding:"14px 20px 32px",maxHeight:"60vh",overflowY:"auto",animation:"upIn .22s ease"}}>
+        <div style={{width:36,height:4,borderRadius:2,background:T.line,margin:"0 auto 14px"}}/>
+        <div style={{fontSize:14,fontWeight:700,color:T.ink,marginBottom:14}}>Usar template</div>
+        {templates.map(function(tpl){var s=secOf(tpl.section);var bg=T.isDark?(s.dot+"26"):s.soft;return <button key={tpl.id} onClick={function(){applyTemplate(tpl);}} style={{width:"100%",display:"flex",gap:12,alignItems:"center",padding:"10px 12px",marginBottom:8,background:T.cardSoft,border:"1px solid "+T.line,borderRadius:10,textAlign:"left"}}><div style={{width:32,height:32,borderRadius:8,background:bg,display:"flex",alignItems:"center",justifyContent:"center",flexShrink:0}}><Icon name={s.icon} size={15} color={s.dot}/></div><div><div style={{fontSize:13,fontWeight:600,color:T.ink}}>{tpl.label}</div><div style={{fontSize:11,color:T.soft}}>{s.label}{tpl.address?" · "+tpl.address.split(",")[0]:""}</div></div></button>;})}
+      </div>
+    </div>}
+  </div>;
+}
+
+function ShareSheet(props){
+  var T=useTheme(),ev=props.ev,onClose=props.onClose;
+  var [sent,setSent]=useState(false);
+  var allUsers=DEMO_ORG.concat(DEMO_FAM);
+  function sendTo(u){setSent(true);setTimeout(onClose,1400);}
+  var dateStr=dlabel(ev.date);
+  return <div onClick={onClose} style={{position:"fixed",inset:0,background:"rgba(0,0,0,0.6)",zIndex:700,display:"flex",flexDirection:"column",justifyContent:"flex-end"}}>
+    <div onClick={function(e){e.stopPropagation();}} style={{background:T.card,borderTopLeftRadius:24,borderTopRightRadius:24,padding:"16px 20px 36px",animation:"upIn .28s ease"}}>
+      <div style={{width:36,height:4,borderRadius:2,background:T.line,margin:"0 auto 14px"}}/>
+      <div style={{fontSize:10,fontWeight:600,letterSpacing:"0.12em",color:NX.green,marginBottom:4}}>COMPARTIR EVENTO</div>
+      <div style={{fontSize:16,fontWeight:700,color:T.ink,marginBottom:4}}>{ev.title}</div>
+      <div style={{fontSize:11,color:T.soft,marginBottom:16}}>{dateStr} - {ev.time}</div>
+      {sent&&<div style={{textAlign:"center",padding:"20px 0"}}><div style={{fontSize:15,fontWeight:600,color:NX.green}}>Enviado correctamente</div></div>}
+      {!sent&&<div>{allUsers.map(function(u){return <div key={u.id} style={{display:"flex",gap:10,alignItems:"center",padding:"10px 0",borderTop:"1px solid "+T.lineSoft}}><div style={{width:34,height:34,borderRadius:"50%",background:NX.green,display:"flex",alignItems:"center",justifyContent:"center",flexShrink:0}}><span style={{fontSize:11,fontWeight:700,color:"#fff"}}>{u.ini}</span></div><div style={{flex:1}}><div style={{fontSize:13,fontWeight:600,color:T.ink}}>{u.name}</div><div style={{fontSize:11,color:T.soft}}>{u.role}</div></div><button onClick={function(){sendTo(u);}} style={{height:30,padding:"0 12px",borderRadius:7,background:NX.green,border:"none",fontSize:11,fontWeight:600,color:"#fff",cursor:"pointer"}}>Enviar</button></div>;})}<button onClick={onClose} style={{width:"100%",height:42,borderRadius:10,background:T.cardSoft,border:"1px solid "+T.line,fontSize:13,fontWeight:500,color:T.soft,marginTop:14,cursor:"pointer"}}>Cancelar</button></div>}
+    </div>
+  </div>;
+}
+
+// ─── SHARED INBOX ────────────────────────────────────────────────────────────
+function SharedInbox(props){
+  var T=useTheme(),items=props.items||[],onAccept=props.onAccept,onDismiss=props.onDismiss;
+  if(!items.length)return null;
+  return <div style={{margin:"0 18px 18px",background:T.card,border:"1px solid "+T.line,borderRadius:12,overflow:"hidden"}}>
+    <div style={{padding:"11px 14px",borderBottom:"1px solid "+T.lineSoft,display:"flex",justifyContent:"space-between",alignItems:"center"}}>
+      <div style={{fontSize:12,fontWeight:600,color:T.ink,letterSpacing:"-0.01em"}}>Compartido conmigo</div>
+      <span style={{fontSize:10,color:T.soft}}>{items.length} pendiente{items.length!==1?"s":""}</span>
+    </div>
+    {items.map(function(sh){
+      var s=secOf(sh.section);
+      var bg=T.isDark?(s.dot+"26"):s.soft;
+      return <div key={sh.id} style={{padding:"11px 14px",borderBottom:"1px solid "+T.lineSoft,display:"flex",gap:10,alignItems:"center"}}>
+        <div style={{width:28,height:28,borderRadius:7,background:bg,display:"flex",alignItems:"center",justifyContent:"center",flexShrink:0}}><Icon name={s.icon} size={13} color={s.dot}/></div>
+        <div style={{flex:1,minWidth:0}}>
+          <div style={{fontSize:12.5,fontWeight:600,color:T.ink,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{sh.title}</div>
+          <div style={{fontSize:10.5,color:T.soft,marginTop:2}}>{sh.time}{sh.endTime?" - "+sh.endTime:""} · De: {sh.sharedBy}</div>
+        </div>
+        <div style={{display:"flex",gap:6,flexShrink:0}}>
+          <button onClick={function(){onAccept(sh);}} style={{height:28,padding:"0 10px",borderRadius:6,background:NX.green,border:"none",fontSize:10,fontWeight:600,color:"#fff",cursor:"pointer"}}>Agregar</button>
+          <button onClick={function(){onDismiss(sh.id);}} style={{height:28,padding:"0 10px",borderRadius:6,background:T.cardSoft,border:"1px solid "+T.line,fontSize:10,fontWeight:500,color:T.soft,cursor:"pointer"}}>Ignorar</button>
+        </div>
+      </div>;
+    })}
+  </div>;
+}
+
+
+// ─── APP ROOT — auth wrapper ──────────────────────────────────────────────────
+function AppRoot(){
+  var [screen,setScreen]=useState(function(){
+    try{return localStorage.getItem("pc-auth")?"app":"splash";}catch(e){return "splash";}
+  });
+  var [authUser,setAuthUser]=useState(function(){
+    try{var u=localStorage.getItem("pc-auth");return u?JSON.parse(u):null;}catch(e){return null;}
+  });
+
+  function onSuccess(user){setAuthUser(user);setScreen("app");}
+  function onLogout(){localStorage.removeItem("pc-auth");setAuthUser(null);setScreen("splash");}
+
+  if(screen==="splash")return <SplashScreen onLogin={function(){setScreen("login");}} onRegister={function(){setScreen("register");}}/>;
+  if(screen==="login")return <LoginScreen onBack={function(){setScreen("splash");}} onSuccess={onSuccess} onRegister={function(){setScreen("register");}}/>;
+  if(screen==="register")return <RegisterScreen onBack={function(){setScreen("splash");}} onSuccess={onSuccess} onLogin={function(){setScreen("login");}}/>;
+  return <PepperCalendar onLogout={onLogout}/>;
+}
+
+const container = document.getElementById("root");
+const root = ReactDOM.createRoot(container);
+root.render(React.createElement(AppRoot));
+</script>
+
+<!-- PWA Install Banner -->
+<div id="pwa-banner" style="display:none;position:fixed;bottom:80px;left:16px;right:16px;z-index:8000;background:#131210;color:#F0F0ED;border-radius:14px;padding:14px 16px;display:none;align-items:center;gap:12px;box-shadow:0 8px 32px rgba(0,0,0,.35)">
+  <div style="width:44px;height:44px;border-radius:10px;flex-shrink:0;overflow:hidden"><img src="./icon-192.png" style="width:100%;height:100%"></div>
+  <div style="flex:1"><div style="font-size:13px;font-weight:600;margin-bottom:2px">Instalar PepperCalendar</div><div style="font-size:11px;opacity:.65">Agregar a la pantalla de inicio</div></div>
+  <button onclick="pwInstall()" style="height:34px;padding:0 14px;border-radius:8px;background:#10B981;border:none;color:#fff;font-size:12px;font-weight:600;cursor:pointer;font-family:inherit">Instalar</button>
+  <button onclick="pwDismiss()" style="width:28px;height:28px;border-radius:14px;background:rgba(255,255,255,.1);border:none;color:#F0F0ED;cursor:pointer;font-size:16px;line-height:1;flex-shrink:0">&times;</button>
+</div>
+
+<script>
+var _dp=null;
+if('serviceWorker' in navigator && !location.hostname.includes('claudeusercontent.com')){
+  window.addEventListener('load',function(){
+    navigator.serviceWorker.register('./sw.js').then(function(r){
+      console.log('[PepperCalendar] SW registered');
+    }).catch(function(e){console.warn('[PepperCalendar] SW failed:',e);});
+  });
+}
+window.addEventListener('beforeinstallprompt',function(e){
+  e.preventDefault();_dp=e;
+  var b=document.getElementById('pwa-banner');
+  if(b&&!localStorage.getItem('pwa-dismissed')){setTimeout(function(){b.style.display='flex';},2000);}
+});
+window.addEventListener('appinstalled',function(){
+  _dp=null;var b=document.getElementById('pwa-banner');if(b)b.style.display='none';
+});
+function pwInstall(){if(!_dp)return;_dp.prompt();_dp.userChoice.then(function(){_dp=null;var b=document.getElementById('pwa-banner');if(b)b.style.display='none';});}
+function pwDismiss(){var b=document.getElementById('pwa-banner');if(b)b.style.display='none';localStorage.setItem('pwa-dismissed','1');}
+</script>
+</body>
+</html>
